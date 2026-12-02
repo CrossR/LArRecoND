@@ -95,6 +95,10 @@ StatusCode MasterThreeDAlgorithm::TagCosmicRayPfos(const PfoToFloatMap &stitched
     PfoList ambiguousPfos_wRock;
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, MasterAlgorithm::TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos_wRock));
 
+    for (const Pfo *const pPfo : clearCosmicRayPfos)
+        ambiguousPfos_wRock.push_back(pPfo);
+    clearCosmicRayPfos.clear();
+
     if (!m_tagRockMuons)
     {
         for (const Pfo *const pPfo : ambiguousPfos_wRock)
