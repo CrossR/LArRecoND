@@ -64,8 +64,8 @@ StatusCode MasterThreeDAlgorithm::Run()
 
     if (m_shouldRunCosmicHitRemoval || m_shouldRunRockMuonHitRemoval)
     {
-        PfoList clearCosmicRayPfos, ambiguousPfos;
-        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, this->TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos));
+        PfoList clearBackgroundPfos, ambiguousPfos;
+        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, this->TagBackgroundPfos(stitchedPfosToX0Map, clearBackgroundPfos, ambiguousPfos));
 
         PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, this->RunCosmicRayHitRemoval(ambiguousPfos));
     }
@@ -89,62 +89,84 @@ StatusCode MasterThreeDAlgorithm::Run()
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------
-StatusCode MasterThreeDAlgorithm::TagCosmicRayPfos(const PfoToFloatMap &stitchedPfosToX0Map, PfoList &clearCosmicRayPfos, PfoList &ambiguousPfos) const
+StatusCode MasterThreeDAlgorithm::TagBackgroundPfos(const PfoToFloatMap &stitchedPfosToX0Map, PfoList &clearBackgroundPfos, PfoList &ambiguousPfos) const
 {
-
-    // The pfos that the rock muon tagging considers, i.e. those not yet tagged as clear cosmic rays
-    PfoList ambiguousPfos_wRock;
-
-    if (m_shouldRunCosmicHitRemoval)
-    {
-        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, MasterAlgorithm::TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos_wRock));
-
-        if (!m_shouldRunRockMuonHitRemoval)
-        {
-            for (const Pfo *const pPfo : ambiguousPfos_wRock)
-                ambiguousPfos.push_back(pPfo);
-
-            return STATUS_CODE_SUCCESS;
-        }
-    }
-    else
-    {
-        // Rock muon removal only, so the regular cosmic-ray tagging is skipped and all parent pfos are candidate rock muons.
-        // Anything that isn't tagged as a rock muon is ambiguous, so has its hits returned for the rest of the reconstruction.
-        const PfoList *pCRPfos(nullptr);
-        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraApi::GetCurrentPfoList(this->GetPandora(), pCRPfos));
-
-        for (const Pfo *const pPfo : *pCRPfos)
-        {
-            if (pPfo->GetParentPfoList().empty())
-                ambiguousPfos_wRock.push_back(pPfo);
-        }
-    }
-
-    for (RockMuonTaggingTool *const pRockMuonTaggingTool : m_rockMuonTaggingToolVector)
-        pRockMuonTaggingTool->FindAmbiguousPfos(ambiguousPfos_wRock, ambiguousPfos, this);
-
-    // filter ambiguousPfos form rocks
-
     const PfoList *pRecreatedCRPfos(nullptr);
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraApi::GetCurrentPfoList(this->GetPandora(), pRecreatedCRPfos));
 
+    PfoList parentPfos;
     for (const Pfo *const pPfo : *pRecreatedCRPfos)
     {
-        const bool isClearRock(ambiguousPfos.end() == std::find(ambiguousPfos.begin(), ambiguousPfos.end(), pPfo));
-        PandoraContentApi::ParticleFlowObject::Metadata metadata;
-        metadata.m_propertiesToAdd["IsClearCosmic"] = (isClearRock ? 1.f : 0.f); // TODO maybe decouple labels? isClearRock, good for now
-        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::ParticleFlowObject::AlterMetadata(*this, pPfo, metadata));
-
-        if (isClearRock)
-            clearCosmicRayPfos.push_back(pPfo);
+        if (pPfo->GetParentPfoList().empty())
+            parentPfos.push_back(pPfo);
     }
 
-    if (m_visualizeOverallRecoStatus)
+    // INFO: The PFOs still to be considered for tagging, i.e. those not already tagged as clear
+    PfoList candidatePfos(parentPfos);
+
+    if (m_shouldRunCosmicHitRemoval)
     {
-        PANDORA_MONITORING_API(VisualizeParticleFlowObjects(this->GetPandora(), &clearCosmicRayPfos, "ClearCRPfos", RED));
+        PfoList ambiguousCosmicRayPfos;
+        PANDORA_RETURN_RESULT_IF(
+            STATUS_CODE_SUCCESS, !=, MasterAlgorithm::TagCosmicRayPfos(stitchedPfosToX0Map, clearBackgroundPfos, ambiguousCosmicRayPfos));
+        candidatePfos = ambiguousCosmicRayPfos;
+    }
+
+    if (m_shouldRunRockMuonHitRemoval)
+    {
+        PfoList rockMuonPfos;
+        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, this->TagRockMuonPfos(candidatePfos, rockMuonPfos));
+
+        for (const Pfo *const pPfo : rockMuonPfos)
+            clearBackgroundPfos.push_back(pPfo);
+    }
+
+    // INFO: Everything that isn't a clear background is ambiguous
+    for (const Pfo *const pPfo : parentPfos)
+    {
+        if (clearBackgroundPfos.end() == std::find(clearBackgroundPfos.begin(), clearBackgroundPfos.end(), pPfo))
+            ambiguousPfos.push_back(pPfo);
+    }
+
+    // INFO: The CR tagger visualises its own output, so only vis again if the RM tagger ran (as that is new info).
+    if (m_shouldRunRockMuonHitRemoval && m_visualizeOverallRecoStatus)
+    {
+        PANDORA_MONITORING_API(VisualizeParticleFlowObjects(this->GetPandora(), &clearBackgroundPfos, "ClearBackgroundPfos", RED));
         PANDORA_MONITORING_API(VisualizeParticleFlowObjects(this->GetPandora(), &ambiguousPfos, "AmbiguousPfos", BLUE));
         PANDORA_MONITORING_API(ViewEvent(this->GetPandora()));
+    }
+
+    return STATUS_CODE_SUCCESS;
+}
+
+//------------------------------------------------------------------------------------------------------------------------------------------
+
+StatusCode MasterThreeDAlgorithm::TagRockMuonPfos(const PfoList &candidatePfos, PfoList &rockMuonPfos) const
+{
+    // ATTN The tagging tools report the pfos that are not tagged, so a rock muon is a candidate that none of the tools reports
+    PfoList notRockMuonPfos;
+
+    for (RockMuonTaggingTool *const pRockMuonTaggingTool : m_rockMuonTaggingToolVector)
+        pRockMuonTaggingTool->FindAmbiguousPfos(candidatePfos, notRockMuonPfos, this);
+
+    for (const Pfo *const pPfo : candidatePfos)
+    {
+        if (notRockMuonPfos.end() == std::find(notRockMuonPfos.begin(), notRockMuonPfos.end(), pPfo))
+            rockMuonPfos.push_back(pPfo);
+    }
+
+    PfoList allRockMuonPfos;
+    LArPfoHelper::GetAllConnectedPfos(rockMuonPfos, allRockMuonPfos);
+
+    // INFO: Label the rock muons (and their children) as clear.
+    for (const Pfo *const pPfo : allRockMuonPfos)
+    {
+        PandoraContentApi::ParticleFlowObject::Metadata metadata;
+        // TODO Rock muons currently share the IsClearCosmic label, maybe they
+        // should have their own? Only change once downstream consumers are
+        // updated.
+        metadata.m_propertiesToAdd["IsClearCosmic"] = 1.f;
+        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::ParticleFlowObject::AlterMetadata(*this, pPfo, metadata));
     }
 
     return STATUS_CODE_SUCCESS;

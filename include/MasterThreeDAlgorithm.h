@@ -65,14 +65,22 @@ protected:
     pandora::StatusCode RunCosmicRayReconstructionThenRecreate(const VolumeIdToHitListMap &volumeIdToHitListMap, PfoToLArTPCMap &pfoToLArTPCMap) const;
 
     /**
-     *  @brief  Tag clear, unambiguous cosmic-ray pfos
+     *  @brief  Tag the background pfos (cosmic rays and/or rock muons, as configured) that have their hits removed
      *
      *  @param  stitchedPfosToX0Map a map of cosmic-ray pfos that have been stitched between lar tpcs to the X0 shift
-     *  @param  clearCosmicRayPfos to receive the list of clear cosmic-ray pfos
-     *  @param  ambiguousPfos to receive the list of ambiguous cosmic-ray pfos for further analysis
+     *  @param  clearBackgroundPfos to receive the list of clear background pfos, which are kept as the background output
+     *  @param  ambiguousPfos to receive the list of all other cosmic-ray pfos, which are deleted so their hits are available for further analysis
      */
-    pandora::StatusCode TagCosmicRayPfos(
-        const PfoToFloatMap &stitchedPfosToX0Map, pandora::PfoList &clearCosmicRayPfos, pandora::PfoList &ambiguousPfos) const override;
+    pandora::StatusCode TagBackgroundPfos(
+        const PfoToFloatMap &stitchedPfosToX0Map, pandora::PfoList &clearBackgroundPfos, pandora::PfoList &ambiguousPfos) const;
+
+    /**
+     *  @brief  Tag clear rock muon pfos, using the rock muon tagging tools, and label them as clear
+     *
+     *  @param  candidatePfos the list of parent cosmic-ray pfos to consider
+     *  @param  rockMuonPfos to receive the list of the candidates that are tagged as rock muons
+     */
+    pandora::StatusCode TagRockMuonPfos(const pandora::PfoList &candidatePfos, pandora::PfoList &rockMuonPfos) const;
 
     /**
      *  @brief  Run cosmic-ray hit removal, freeing hits in ambiguous pfos for further processing
