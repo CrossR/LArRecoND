@@ -35,8 +35,8 @@ namespace lar_content
 {
 
 MasterThreeDAlgorithm::MasterThreeDAlgorithm() :
-    m_shouldRunRockMus_Xworkers(false),
-    m_tagRockMuons(false)
+    m_shouldRunColumnarWorkers(false),
+    m_shouldRunRockMuonHitRemoval(false)
 {
 }
 
@@ -95,7 +95,7 @@ StatusCode MasterThreeDAlgorithm::TagCosmicRayPfos(const PfoToFloatMap &stitched
     PfoList ambiguousPfos_wRock;
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, MasterAlgorithm::TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos_wRock));
 
-    if (!m_tagRockMuons)
+    if (!m_shouldRunRockMuonHitRemoval)
     {
         for (const Pfo *const pPfo : ambiguousPfos_wRock)
             ambiguousPfos.push_back(pPfo);
@@ -549,7 +549,7 @@ StatusCode MasterThreeDAlgorithm::InitializeWorkerInstances(WorkerToLArTPCMap &w
         const LArTPCMap &larTPCMap(this->GetPandora().GetGeometry()->GetLArTPCMap());
         const DetectorGapList &gapList(this->GetPandora().GetGeometry()->GetDetectorGapList());
 
-        if (m_shouldRunRockMus_Xworkers)
+        if (m_shouldRunColumnarWorkers)
         {
             // Group TPCs (proxy for drift volumes here) that share the same XY coordinates
             // in a unique "columnar" worker instance.
@@ -678,12 +678,24 @@ StatusCode MasterThreeDAlgorithm::GetVolumeIdToHitListMap(VolumeIdToHitListMap &
 
 StatusCode MasterThreeDAlgorithm::ReadSettings(const pandora::TiXmlHandle xmlHandle)
 {
-    PANDORA_RETURN_RESULT_IF_AND_IF(STATUS_CODE_SUCCESS, STATUS_CODE_NOT_FOUND, !=,
-        XmlHelper::ReadValue(xmlHandle, "ShouldRunRockMus_Xworkers", m_shouldRunRockMus_Xworkers));
+    ExternalSteeringParameters *pExternalParameters(nullptr);
 
-    PANDORA_RETURN_RESULT_IF_AND_IF(STATUS_CODE_SUCCESS, STATUS_CODE_NOT_FOUND, !=, XmlHelper::ReadValue(xmlHandle, "TagRockMuons", m_tagRockMuons));
+    if (this->ExternalParametersPresent())
+    {
+        pExternalParameters = dynamic_cast<ExternalSteeringParameters *>(this->GetExternalParameters());
+        if (!pExternalParameters)
+            return STATUS_CODE_FAILURE;
+    }
 
-    if (m_shouldRunCosmicHitRemoval)
+    PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=,
+        this->ReadExternalSettings(pExternalParameters, !pExternalParameters ? InputBool() : pExternalParameters->m_shouldRunColumnarWorkers,
+            xmlHandle, "ShouldRunColumnarWorkers", m_shouldRunColumnarWorkers));
+
+    PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=,
+        this->ReadExternalSettings(pExternalParameters, !pExternalParameters ? InputBool() : pExternalParameters->m_shouldRunRockMuonHitRemoval,
+            xmlHandle, "ShouldRunRockMuonHitRemoval", m_shouldRunRockMuonHitRemoval));
+
+    if (m_shouldRunRockMuonHitRemoval)
     {
         AlgorithmToolVector algorithmToolVector;
         PANDORA_RETURN_RESULT_IF(

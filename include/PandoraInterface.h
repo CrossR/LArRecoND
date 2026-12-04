@@ -101,10 +101,11 @@ public:
     bool m_shouldRunAllHitsCosmicReco;  ///< Whether to run all hits cosmic-ray reconstruction
     bool m_shouldRunStitching;          ///< Whether to stitch cosmic-ray muons crossing between volumes
     bool m_shouldRunCosmicHitRemoval;   ///< Whether to remove hits from tagged cosmic-rays
+    bool m_shouldRunRockMuonHitRemoval; ///< Whether to remove hits from tagged rock muons
     bool m_shouldRunSlicing;            ///< Whether to slice events into separate regions for processing
     bool m_shouldRunNeutrinoRecoOption; ///< Whether to run neutrino reconstruction for each slice
     bool m_shouldRunCosmicRecoOption;   ///< Whether to run cosmic-ray reconstruction for each slice
-    bool m_shouldRunRockMus_Xworkers;   ///< Whether to run rock muons reconstruction using a columnar X worker
+    bool m_shouldRunColumnarWorkers;    ///< Whether to run rock muons reconstruction using columnar (XY-grouped) workers
     bool m_shouldPerformSliceId;        ///< Whether to identify slices and select most appropriate pfos
     bool m_printOverallRecoStatus;      ///< Whether to print current operation status messages
 
@@ -142,10 +143,11 @@ inline Parameters::Parameters() :
     m_shouldRunAllHitsCosmicReco(true),
     m_shouldRunStitching(true),
     m_shouldRunCosmicHitRemoval(true),
+    m_shouldRunRockMuonHitRemoval(false),
     m_shouldRunSlicing(true),
     m_shouldRunNeutrinoRecoOption(true),
     m_shouldRunCosmicRecoOption(true),
-    m_shouldRunRockMus_Xworkers(true),
+    m_shouldRunColumnarWorkers(true),
     m_shouldPerformSliceId(true),
     m_printOverallRecoStatus(false),
     m_nEventsToSkip(0),

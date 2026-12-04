@@ -36,6 +36,16 @@ public:
      */
     MasterThreeDAlgorithm();
 
+    /**
+     *  @brief  External steering parameters class, extending the base class with the rock muon options
+     */
+    class ExternalSteeringParameters : public MasterAlgorithm::ExternalSteeringParameters
+    {
+    public:
+        pandora::InputBool m_shouldRunColumnarWorkers;    ///< Whether to run reconstruction using columnar (XY-grouped) workers
+        pandora::InputBool m_shouldRunRockMuonHitRemoval; ///< Whether to remove hits from tagged rock muons
+    };
+
 protected:
     pandora::StatusCode Run() override;
 
@@ -111,7 +121,7 @@ protected:
      *  @param  gapList the gap list
      *  @param  settingsFile the pandora settings file
      *  @param  name the pandora instance name
-     *  @param  id for the created worker instance (i.e. larTPCParameters.m_larTPCVolumeId)   
+     *  @param  id for the created worker instance (i.e. larTPCParameters.m_larTPCVolumeId)
      *
      *  @return the address of the pandora instance
      */
@@ -138,8 +148,8 @@ protected:
 
     typedef std::vector<RockMuonTaggingTool *> RockMuonTaggingToolVector;
 
-    bool m_shouldRunRockMus_Xworkers;                      ///< Whether to run rock muons reconstruction using a columnar X worker
-    bool m_tagRockMuons;                                   ///< bool to activate tagging of rock muons
+    bool m_shouldRunColumnarWorkers;                       ///< Whether to run reconstruction using columnar (XY-grouped) workers
+    bool m_shouldRunRockMuonHitRemoval;                    ///< Whether to remove hits from tagged rock muons
     RockMuonTaggingToolVector m_rockMuonTaggingToolVector; ///< The cosmic-ray tagging tool vector
     WorkerToLArTPCMap m_workerToLArTPCMap;                 ///< mapping between worker instances and LArTPCs
 };

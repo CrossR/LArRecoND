@@ -42,6 +42,7 @@
 #include "LArNDContent.h"
 #include "LArNDGeomSimple.h"
 #include "LArRay.h"
+#include "MasterThreeDAlgorithm.h"
 #include "PandoraInterface.h"
 
 #ifdef MONITORING
@@ -2181,7 +2182,8 @@ bool ProcessFormatOption(const std::string &formatOption, const std::string &inp
 
 void ProcessExternalParameters(const Parameters &parameters, const Pandora *const pPandora)
 {
-    auto *const pEventSteeringParameters = new lar_content::MasterAlgorithm::ExternalSteeringParameters;
+    // The ThreeD steering parameters extend the base ones, so can be used for both Master algorithms
+    auto *const pEventSteeringParameters = new lar_content::MasterThreeDAlgorithm::ExternalSteeringParameters;
     pEventSteeringParameters->m_shouldRunAllHitsCosmicReco = parameters.m_shouldRunAllHitsCosmicReco;
     pEventSteeringParameters->m_shouldRunStitching = parameters.m_shouldRunStitching;
     pEventSteeringParameters->m_shouldRunCosmicHitRemoval = parameters.m_shouldRunCosmicHitRemoval;
@@ -2190,6 +2192,8 @@ void ProcessExternalParameters(const Parameters &parameters, const Pandora *cons
     pEventSteeringParameters->m_shouldRunCosmicRecoOption = parameters.m_shouldRunCosmicRecoOption;
     pEventSteeringParameters->m_shouldPerformSliceId = parameters.m_shouldPerformSliceId;
     pEventSteeringParameters->m_printOverallRecoStatus = parameters.m_printOverallRecoStatus;
+    pEventSteeringParameters->m_shouldRunColumnarWorkers = parameters.m_shouldRunColumnarWorkers;
+    pEventSteeringParameters->m_shouldRunRockMuonHitRemoval = parameters.m_shouldRunRockMuonHitRemoval;
 
     // LArMaster or LArMasterThreeD algorithms
     if (!parameters.m_use3D)
@@ -2202,7 +2206,7 @@ void ProcessExternalParameters(const Parameters &parameters, const Pandora *cons
     }
 
 #ifdef LIBTORCH_DL
-    auto *const pEventSettingsParametersCopy = new lar_content::MasterAlgorithm::ExternalSteeringParameters(*pEventSteeringParameters);
+    auto *const pEventSettingsParametersCopy = new lar_content::MasterThreeDAlgorithm::ExternalSteeringParameters(*pEventSteeringParameters);
     PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
         pandora::ExternallyConfiguredAlgorithm::SetExternalParameters(*pPandora, "LArDLMaster", pEventSettingsParametersCopy));
 #endif
