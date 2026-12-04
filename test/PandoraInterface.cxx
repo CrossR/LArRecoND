@@ -50,6 +50,7 @@
 #endif
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <getopt.h>
 #include <iostream>
@@ -1862,6 +1863,9 @@ bool ParseCommandLine(int argc, char *argv[], Parameters &parameters)
     int cOpt(0);
 
     std::string recoOption("");
+    std::string backgroundOption("");
+    std::string slicingOption("");
+    std::string hypothesisOption("");
     std::string viewOption("both");
     std::string formatOption("SP");
     std::string inputTreeName("");
@@ -1869,12 +1873,21 @@ bool ParseCommandLine(int argc, char *argv[], Parameters &parameters)
     std::string geomVolName("");
     std::string sensDetName("");
 
-    while ((cOpt = getopt(argc, argv, "r:i:e:k:f:g:t:v:d:n:s:j:w:m:b:c:MpNh")) != -1)
+    while ((cOpt = getopt(argc, argv, "r:B:S:H:i:e:k:f:g:t:v:d:n:s:j:w:m:b:c:MpNh")) != -1)
     {
         switch (cOpt)
         {
             case 'r':
                 recoOption = optarg;
+                break;
+            case 'B':
+                backgroundOption = optarg;
+                break;
+            case 'S':
+                slicingOption = optarg;
+                break;
+            case 'H':
+                hypothesisOption = optarg;
                 break;
             case 'i':
                 parameters.m_settingsFile = optarg;
@@ -1938,7 +1951,7 @@ bool ParseCommandLine(int argc, char *argv[], Parameters &parameters)
 
     ProcessViewOption(viewOption, parameters);
     const bool gotFormat = ProcessFormatOption(formatOption, inputTreeName, geomManagerName, geomVolName, sensDetName, parameters);
-    const bool gotRecoOpt = ProcessRecoOption(recoOption, parameters);
+    const bool gotRecoOpt = ProcessRecoOption(recoOption, backgroundOption, slicingOption, hypothesisOption, parameters);
     const bool passed = gotFormat && gotRecoOpt;
     if (!passed)
     {
@@ -1953,8 +1966,12 @@ bool PrintOptions()
 {
     std::cout << std::endl
               << "./build/PandoraInterface " << std::endl
-              << "    -r RecoOption          (required) [Full, AllHitsCR, AllHitsNu, CRRemHitsSliceCR, CRRemHitsSliceNu, AllHitsSliceCR, AllHitsSliceNu]"
+              << "    -r RecoOption          (optional) [Full, FullRM, AllHitsNu, AllHitsSliceNu]" << std::endl
+              << "    -B Backgrounds         (optional) [Backgrounds to remove before slicing and reconstruction: None, CR, RM or Both]" << std::endl
+              << "    -S Slicing             (optional) [Whether to slice the hits: On or Off]" << std::endl
+              << "    -H Hypotheses          (optional) [Which reconstruction to run, on all hits or each slice: Nu, CR or Both]"
               << std::endl
+              << "                                         (-r, or all of -B, -S and -H, are required. -B, -S and -H override the -r defaults)" << std::endl
               << "    -i Settings            (required) [Run xml file for setting up the Pandora algorithms]" << std::endl
               << "    -e EventsFile          (required) [Events input data ROOT file]" << std::endl
               << "    -g GeometryFile        (required) [ROOT file containing the TGeoManager geometry]" << std::endl
@@ -2013,99 +2030,114 @@ void ProcessViewOption(const std::string &viewOption, Parameters &parameters)
 
 //------------------------------------------------------------------------------------------------------------------------------------------
 
-bool ProcessRecoOption(const std::string &recoOption, Parameters &parameters)
+bool ProcessRecoOption(const std::string &recoOption, const std::string &backgroundOption, const std::string &slicingOption,
+    const std::string &hypothesisOption, Parameters &parameters)
 {
-    std::string chosenRecoOption(recoOption);
-    std::transform(chosenRecoOption.begin(), chosenRecoOption.end(), chosenRecoOption.begin(), ::tolower);
-    bool processed(true);
+    const auto toLower = [](std::string str)
+    {
+        std::transform(str.begin(), str.end(), str.begin(), ::tolower);
+        return str;
+    };
 
-    if ("full" == chosenRecoOption)
+    // The reconstruction is steered by three independent choices (-B, -S and -H), each with a default from the reco option (-r)
+    //  - Backgrounds: which backgrounds have their hits removed, before slicing and reconstruction (none, cr, rm or both)
+    //  - Slicing:     whether the remaining hits are sliced (on or off)
+    //  - Hypotheses:  which reconstruction is run, on all hits or on each slice (nu, cr or both)
+    std::string backgrounds, slicing, hypotheses;
+
+    if (!recoOption.empty())
     {
-        parameters.m_shouldRunAllHitsCosmicReco = true;
-        parameters.m_shouldRunStitching = true;
-        parameters.m_shouldRunCosmicHitRemoval = true;
-        parameters.m_shouldRunSlicing = true;
-        parameters.m_shouldRunNeutrinoRecoOption = true;
-        parameters.m_shouldRunCosmicRecoOption = true;
-        parameters.m_shouldPerformSliceId = true;
+        const std::string chosenRecoOption(toLower(recoOption));
+
+        if ("full" == chosenRecoOption)
+            std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("cr", "on", "both");
+        else if ("fullrm" == chosenRecoOption)
+            std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("rm", "on", "both");
+        else if ("allhitsnu" == chosenRecoOption)
+            std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("none", "off", "nu");
+        else if ("allhitsslicenu" == chosenRecoOption)
+            std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("none", "on", "nu");
+        else
+        {
+            std::cout << "Unrecognized reconstruction option: " << recoOption << std::endl;
+            return false;
+        }
     }
-    else if ("allhitscr" == chosenRecoOption)
+
+    // Any explicit choices override the reco option defaults
+    if (!backgroundOption.empty())
+        backgrounds = toLower(backgroundOption);
+    if (!slicingOption.empty())
+        slicing = toLower(slicingOption);
+    if (!hypothesisOption.empty())
+        hypotheses = toLower(hypothesisOption);
+
+    if (backgrounds.empty() || slicing.empty() || hypotheses.empty())
     {
-        parameters.m_shouldRunAllHitsCosmicReco = true;
-        parameters.m_shouldRunStitching = true;
-        parameters.m_shouldRunCosmicHitRemoval = false;
-        parameters.m_shouldRunSlicing = false;
-        parameters.m_shouldRunNeutrinoRecoOption = false;
-        parameters.m_shouldRunCosmicRecoOption = false;
-        parameters.m_shouldPerformSliceId = false;
+        std::cout << "Either a reconstruction option (-r) or all of the background (-B), slicing (-S) and hypothesis (-H) options are required" << std::endl;
+        return false;
     }
-    else if ("nostitchingcr" == chosenRecoOption)
+
+    bool removeCosmicRays(false), removeRockMuons(false);
+    if ("none" == backgrounds)
     {
-        parameters.m_shouldRunAllHitsCosmicReco = false;
-        parameters.m_shouldRunStitching = false;
-        parameters.m_shouldRunCosmicHitRemoval = false;
-        parameters.m_shouldRunSlicing = false;
-        parameters.m_shouldRunNeutrinoRecoOption = false;
-        parameters.m_shouldRunCosmicRecoOption = true;
-        parameters.m_shouldPerformSliceId = false;
     }
-    else if ("allhitsnu" == chosenRecoOption)
+    else if ("cr" == backgrounds)
     {
-        parameters.m_shouldRunAllHitsCosmicReco = false;
-        parameters.m_shouldRunStitching = false;
-        parameters.m_shouldRunCosmicHitRemoval = false;
-        parameters.m_shouldRunSlicing = false;
-        parameters.m_shouldRunNeutrinoRecoOption = true;
-        parameters.m_shouldRunCosmicRecoOption = false;
-        parameters.m_shouldPerformSliceId = false;
+        removeCosmicRays = true;
     }
-    else if ("crremhitsslicecr" == chosenRecoOption)
+    else if ("rm" == backgrounds)
     {
-        parameters.m_shouldRunAllHitsCosmicReco = true;
-        parameters.m_shouldRunStitching = true;
-        parameters.m_shouldRunCosmicHitRemoval = true;
-        parameters.m_shouldRunSlicing = true;
-        parameters.m_shouldRunNeutrinoRecoOption = false;
-        parameters.m_shouldRunCosmicRecoOption = true;
-        parameters.m_shouldPerformSliceId = false;
+        removeRockMuons = true;
     }
-    else if ("crremhitsslicenu" == chosenRecoOption)
+    else if ("both" == backgrounds)
     {
-        parameters.m_shouldRunAllHitsCosmicReco = true;
-        parameters.m_shouldRunStitching = true;
-        parameters.m_shouldRunCosmicHitRemoval = true;
-        parameters.m_shouldRunSlicing = true;
-        parameters.m_shouldRunNeutrinoRecoOption = true;
-        parameters.m_shouldRunCosmicRecoOption = false;
-        parameters.m_shouldPerformSliceId = false;
-    }
-    else if ("allhitsslicecr" == chosenRecoOption)
-    {
-        parameters.m_shouldRunAllHitsCosmicReco = false;
-        parameters.m_shouldRunStitching = false;
-        parameters.m_shouldRunCosmicHitRemoval = false;
-        parameters.m_shouldRunSlicing = true;
-        parameters.m_shouldRunNeutrinoRecoOption = false;
-        parameters.m_shouldRunCosmicRecoOption = true;
-        parameters.m_shouldPerformSliceId = false;
-    }
-    else if ("allhitsslicenu" == chosenRecoOption)
-    {
-        parameters.m_shouldRunAllHitsCosmicReco = false;
-        parameters.m_shouldRunStitching = false;
-        parameters.m_shouldRunCosmicHitRemoval = false;
-        parameters.m_shouldRunSlicing = true;
-        parameters.m_shouldRunNeutrinoRecoOption = true;
-        parameters.m_shouldRunCosmicRecoOption = false;
-        parameters.m_shouldPerformSliceId = false;
+        removeCosmicRays = true;
+        removeRockMuons = true;
     }
     else
     {
-        std::cout << "Unrecognized reconstruction option: " << recoOption << std::endl;
-        processed = false;
+        std::cout << "Unrecognized background removal option: " << backgroundOption << std::endl;
+        return false;
     }
 
-    return processed;
+    if ("on" != slicing && "off" != slicing)
+    {
+        std::cout << "Unrecognized slicing option: " << slicingOption << std::endl;
+        return false;
+    }
+    const bool slice("on" == slicing);
+
+    if ("nu" != hypotheses && "cr" != hypotheses && "both" != hypotheses)
+    {
+        std::cout << "Unrecognized hypothesis option: " << hypothesisOption << std::endl;
+        return false;
+    }
+    const bool runNeutrinoReco("nu" == hypotheses || "both" == hypotheses);
+    const bool runCosmicReco("cr" == hypotheses || "both" == hypotheses);
+
+    // Choosing between the two hypotheses for each slice (slice ID) needs slices
+    const bool performSliceId("both" == hypotheses);
+    if (performSliceId && !slice)
+    {
+        std::cout << "Running both hypotheses (-H Both) requires slicing (-S On)" << std::endl;
+        return false;
+    }
+
+    // Removing either background needs the cosmic-ray reconstruction (and stitching) to be run on all of the hits first
+    const bool runCosmicRayReco(removeCosmicRays || removeRockMuons);
+
+    parameters.m_shouldRunAllHitsCosmicReco = runCosmicRayReco;
+    parameters.m_shouldRunStitching = runCosmicRayReco;
+    parameters.m_shouldRunCosmicHitRemoval = removeCosmicRays;
+    parameters.m_shouldRunRockMuonHitRemoval = removeRockMuons;
+    parameters.m_shouldRunColumnarWorkers = removeRockMuons;
+    parameters.m_shouldRunSlicing = slice;
+    parameters.m_shouldRunNeutrinoRecoOption = runNeutrinoReco;
+    parameters.m_shouldRunCosmicRecoOption = runCosmicReco;
+    parameters.m_shouldPerformSliceId = performSliceId;
+
+    return true;
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------

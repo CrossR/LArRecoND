@@ -62,7 +62,7 @@ StatusCode MasterThreeDAlgorithm::Run()
             PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, this->StitchCosmicRayPfos(pfoToLArTPCMap, stitchedPfosToX0Map));
     }
 
-    if (m_shouldRunCosmicHitRemoval)
+    if (m_shouldRunCosmicHitRemoval || m_shouldRunRockMuonHitRemoval)
     {
         PfoList clearCosmicRayPfos, ambiguousPfos;
         PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, this->TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos));
@@ -92,15 +92,33 @@ StatusCode MasterThreeDAlgorithm::Run()
 StatusCode MasterThreeDAlgorithm::TagCosmicRayPfos(const PfoToFloatMap &stitchedPfosToX0Map, PfoList &clearCosmicRayPfos, PfoList &ambiguousPfos) const
 {
 
+    // The pfos that the rock muon tagging considers, i.e. those not yet tagged as clear cosmic rays
     PfoList ambiguousPfos_wRock;
-    PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, MasterAlgorithm::TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos_wRock));
 
-    if (!m_shouldRunRockMuonHitRemoval)
+    if (m_shouldRunCosmicHitRemoval)
     {
-        for (const Pfo *const pPfo : ambiguousPfos_wRock)
-            ambiguousPfos.push_back(pPfo);
+        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, MasterAlgorithm::TagCosmicRayPfos(stitchedPfosToX0Map, clearCosmicRayPfos, ambiguousPfos_wRock));
 
-        return STATUS_CODE_SUCCESS;
+        if (!m_shouldRunRockMuonHitRemoval)
+        {
+            for (const Pfo *const pPfo : ambiguousPfos_wRock)
+                ambiguousPfos.push_back(pPfo);
+
+            return STATUS_CODE_SUCCESS;
+        }
+    }
+    else
+    {
+        // Rock muon removal only, so the regular cosmic-ray tagging is skipped and all parent pfos are candidate rock muons.
+        // Anything that isn't tagged as a rock muon is ambiguous, so has its hits returned for the rest of the reconstruction.
+        const PfoList *pCRPfos(nullptr);
+        PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraApi::GetCurrentPfoList(this->GetPandora(), pCRPfos));
+
+        for (const Pfo *const pPfo : *pCRPfos)
+        {
+            if (pPfo->GetParentPfoList().empty())
+                ambiguousPfos_wRock.push_back(pPfo);
+        }
     }
 
     for (RockMuonTaggingTool *const pRockMuonTaggingTool : m_rockMuonTaggingToolVector)
@@ -710,7 +728,15 @@ StatusCode MasterThreeDAlgorithm::ReadSettings(const pandora::TiXmlHandle xmlHan
         }
     }
 
-    return MasterAlgorithm::ReadSettings(xmlHandle);
+    PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, MasterAlgorithm::ReadSettings(xmlHandle));
+
+    if (m_shouldRunRockMuonHitRemoval && !m_shouldRunAllHitsCosmicReco)
+    {
+        std::cout << "MasterThreeDAlgorithm::ReadSettings - ShouldRunRockMuonHitRemoval requires ShouldRunAllHitsCosmicReco to be true" << std::endl;
+        return STATUS_CODE_INVALID_PARAMETER;
+    }
+
+    return STATUS_CODE_SUCCESS;
 }
 
 } // namespace lar_content

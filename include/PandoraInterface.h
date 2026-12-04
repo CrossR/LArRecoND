@@ -147,7 +147,7 @@ inline Parameters::Parameters() :
     m_shouldRunSlicing(true),
     m_shouldRunNeutrinoRecoOption(true),
     m_shouldRunCosmicRecoOption(true),
-    m_shouldRunColumnarWorkers(true),
+    m_shouldRunColumnarWorkers(false),
     m_shouldPerformSliceId(true),
     m_printOverallRecoStatus(false),
     m_nEventsToSkip(0),
@@ -437,11 +437,15 @@ void ProcessViewOption(const std::string &viewOption, Parameters &parameters);
  *  @brief  Process the provided reco option string to perform high-level steering
  *
  *  @param  recoOption the reco option string
+ *  @param  backgroundOption the backgrounds to remove (none, cr, rm or both), empty for the reco option default
+ *  @param  slicingOption whether to slice the hits (on or off), empty for the reco option default
+ *  @param  hypothesisOption the hypotheses to reconstruct (nu, cr or both), empty for the reco option default
  *  @param  parameters to receive the application parameters
  *
  *  @return success
  */
-bool ProcessRecoOption(const std::string &recoOption, Parameters &parameters);
+bool ProcessRecoOption(const std::string &recoOption, const std::string &backgroundOption, const std::string &slicingOption,
+    const std::string &hypothesisOption, Parameters &parameters);
 
 /**
  *  @brief  Process the optional data format and geometry input file

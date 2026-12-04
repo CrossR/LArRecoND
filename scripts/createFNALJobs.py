@@ -43,7 +43,7 @@ class inputPars(object):
         # Input ROOT file containing the events (-e)
         self.inFileName = inFileName
         self.inFileCopy = inFileCopy
-        
+
         # TTree object containing the hits (-k)
         self.eventTree = eventTree
         # Data format (-f): EDepSim (default), SED, SP, SPMC
@@ -89,13 +89,12 @@ class recoPars(object):
         # 3D, LArTPC or both projections (-j)
         self.projection = projection
         # Reco option (-r):
-        # Full, AllHitsCR, AllHitsNu, CRRemHitsSliceCR,
-        # CRRemHitsSliceNu, AllHitsSliceCR, AllHitsSliceNu
+        # Full, FullRM, AllHitsNu, AllHitsSliceNu
         self.recoOption = recoOption
 
         # Hierarchy tools or Validation
         self.useHierarchy = useHierarchy
-        
+
 
 # Geometry parameters
 class geomPars(object):
@@ -189,7 +188,7 @@ class jobPars(object):
 
         # Check cvmfs availability (DUNE and fifeuser), otherwise setup scripts don't work
         self.cvmfs = '\'(TARGET.HAS_Singularity==true&&TARGET.HAS_CVMFS_dune_opensciencegrid_org==true&&TARGET.HAS_CVMFS_larsoft_opensciencegrid_org==true&&TARGET.CVMFS_dune_opensciencegrid_org_REVISION>=1105&&TARGET.HAS_CVMFS_fifeuser1_opensciencegrid_org==true&&TARGET.HAS_CVMFS_fifeuser2_opensciencegrid_org==true&&TARGET.HAS_CVMFS_fifeuser3_opensciencegrid_org==true&&TARGET.HAS_CVMFS_fifeuser4_opensciencegrid_org==true)\''
-        
+
 
 
 def getInFileLabel(sample, iS):
@@ -228,13 +227,13 @@ def createJobScript(jobScript, jobDir, ePars, gPars, iPars, jPars, rPars):
     jobFile.write('setup geant4 v4_10_6_p01c -q e19:prof\n')
     # LibTorch for deep learning
     jobFile.write('setup libtorch v1_6_0d -q e20\n')
-    
+
     # Limit ifdh copying attempts to avoid stalled jobs
     jobFile.write('export IFDH_CP_MAXRETRIES=0\n')
 
     # Print working directory
     jobFile.write('echo Batch dir is {0}\n'.format(jPars.batchDir))
-    
+
     # Copy Pandora release tarball from pnfs scratch area to batch machine local area
     batchTarFile = '{0}/{1}'.format(jPars.batchDir, jPars.pandoraTarName)
     jobFile.write('ifdh cp {0} {1}\n'.format(jPars.pandoraTarFile, batchTarFile))
@@ -243,7 +242,7 @@ def createJobScript(jobScript, jobDir, ePars, gPars, iPars, jPars, rPars):
     # Specify edep-sim header file location for LArRecoND executable (for ROOT-based shared-libraries)
     edepSimHDir = '$_CONDOR_SCRATCH_DIR/edep-sim/install/include/EDepSim'
     jobFile.write('export ROOT_INCLUDE_PATH={0}:$ROOT_INCLUDE_PATH\n'.format(edepSimHDir))
-    
+
     # LD_LIBRARY_PATH for shared libraries needed for LArRecoND executable
     libPath0 = '$_CONDOR_SCRATCH_DIR/LArRecoND/lib'
     libPath1 = '$_CONDOR_SCRATCH_DIR/PandoraSDK/lib'
@@ -296,7 +295,7 @@ def createJobScript(jobScript, jobDir, ePars, gPars, iPars, jPars, rPars):
         jobFile.write('ifdh cp -D EventHierarchy.root {0}\n'.format(jobDir))
     else:
         jobFile.write('ifdh cp -D Validation.root {0}\n'.format(jobDir))
-        
+
     # End the job
     jobFile.write('echo Copied ROOT output to {0}\n'.format(jobDir))
     jobFile.write('date\n')
@@ -401,7 +400,7 @@ def createJobs(sPars, gPars, rPars):
                      '--append_condor_requirements={2} --group=dune --memory={3} -L {4} ' \
                      'file://{5}\n\n'.format(jPars.runtime, jPars.singularity, jPars.cvmfs,
                                              jPars.memory, logFile, jobScript)
-            #print('jobCmd = {0}'.format(jobCmd))            
+            #print('jobCmd = {0}'.format(jobCmd))
             runSampleFile.write(jobCmd)
             runAllFile.write(jobCmd)
 
