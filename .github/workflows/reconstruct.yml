@@ -224,6 +224,7 @@ jobs:
           /pandora/LArRecoND/build/PandoraInterface \
            -i /pandora/LArRecoND/settings/${{ matrix.xml }} \
            -r ${{ matrix.run_type }} \
+           -B ${{ matrix.backgrounds }} \
            -e /pandora/data/processed_output.root \
            -g /pandora/data/geometry.root \
            -f SPMC \

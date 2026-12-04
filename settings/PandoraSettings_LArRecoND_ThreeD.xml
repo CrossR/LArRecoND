@@ -26,12 +26,27 @@
         <NuSettingsFile>PandoraSettings_Neutrino_ThreeD.xml</NuSettingsFile>
         <SlicingSettingsFile>PandoraSettings_Slicing_ThreeD.xml</SlicingSettingsFile>
         <StitchingTools>
-            <tool type = "LArStitchingCosmicRayMerging"><ThreeDStitchingMode>true</ThreeDStitchingMode></tool>
-            <tool type = "LArStitchingCosmicRayMerging"><ThreeDStitchingMode>false</ThreeDStitchingMode></tool>
+          <tool type = "LArStitchingCosmicRayMerging">
+            <ThreeDStitchingMode>true</ThreeDStitchingMode>
+            <MinNCaloHits3D>10</MinNCaloHits3D>
+          </tool>
+          <tool type = "LArStitchingCosmicRayMerging">
+            <ThreeDStitchingMode>false</ThreeDStitchingMode>
+            <MinNCaloHits3D>10</MinNCaloHits3D>
+          </tool>
         </StitchingTools>
         <CosmicRayTaggingTools>
-            <tool type = "LArCosmicRayTagging"/>
+          <tool type = "LArCosmicRayTagging">
+            <CutMode>cautious</CutMode>
+          </tool>
         </CosmicRayTaggingTools>
+        <RockMuonTaggingTools>
+          <tool type = "LArRockMuonTagging">
+            <MarginX>5</MarginX>
+            <MarginY>5</MarginY>
+            <MarginZ>5</MarginZ>
+          </tool>
+        </RockMuonTaggingTools>
         <SliceIdTools>
             <tool type = "LArSimpleNeutrinoId"/>
         </SliceIdTools>
@@ -127,4 +142,3 @@
     -->
 
 </pandora>
-
