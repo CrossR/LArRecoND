@@ -64,6 +64,7 @@ private:
     float m_marginX; ///< the minimum distance from the dector X-face to define a fiducial volume for tagging
     float m_marginY; ///< the minimum distance from the dector Y-face to define a fiducial volume for tagging
     float m_marginZ; ///< the minimum distance from the dector Z-face to define a fiducial volume for tagging
+    int m_minHitsTagRock; ///< minimum number of hits to tag a rock as rock muons
 };
 
 } // namespace lar_content
