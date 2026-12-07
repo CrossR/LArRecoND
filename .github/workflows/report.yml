@@ -59,7 +59,9 @@ jobs:
       - name: Extract PR Number
         run: |
           unzip pr-number.zip
-          echo "PR_NUMBER=$(cat pr_number.txt)" >> $GITHUB_ENV
+          PR=$(head -c 20 pr_number.txt | tr -dc '0-9')
+          [[ -n "$PR" ]] || { echo "Invalid PR number in artifact"; exit 1; }
+          echo "PR_NUMBER=$PR" >> "$GITHUB_ENV"
 
       # Run the report-result action to aggregate the validation artifacts and
       # add/update a PR comment, using the PR number we just extracted.
