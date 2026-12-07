@@ -1966,7 +1966,7 @@ bool PrintOptions()
 {
     std::cout << std::endl
               << "./build/PandoraInterface " << std::endl
-              << "    -r RecoOption          (optional) [Full, FullRM, AllHitsNu, AllHitsSliceNu]" << std::endl
+              << "    -r RecoOption          (optional) [Full, FullCR, FullRM, AllHitsNu, AllHitsSliceNu]" << std::endl
               << "    -B Backgrounds         (optional) [Backgrounds to remove before slicing and reconstruction: None, CR, RM or Both]" << std::endl
               << "    -S Slicing             (optional) [Whether to slice the hits: On or Off]" << std::endl
               << "    -H Hypotheses          (optional) [Which reconstruction to run, on all hits or each slice: Nu, CR or Both]"
@@ -2050,6 +2050,8 @@ bool ProcessRecoOption(const std::string &recoOption, const std::string &backgro
         const std::string chosenRecoOption(toLower(recoOption));
 
         if ("full" == chosenRecoOption)
+            std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("both", "on", "both");
+        else if ("fullcr" == chosenRecoOption)
             std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("cr", "on", "both");
         else if ("fullrm" == chosenRecoOption)
             std::tie(backgrounds, slicing, hypotheses) = std::make_tuple("rm", "on", "both");
