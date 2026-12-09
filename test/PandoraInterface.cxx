@@ -175,6 +175,9 @@ void CreateGeometry(const Parameters &parameters, const Pandora *const pPrimaryP
     std::cout << "Created " << nodePaths.size() << " TPCs" << std::endl;
 
     fileSource->Close();
+
+    // The geometry has been converted into Pandora LArTPCs, so release the ROOT copy
+    delete pSimGeom;
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------
