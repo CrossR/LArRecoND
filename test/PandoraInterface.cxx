@@ -312,6 +312,9 @@ void ProcessSPEvents(const Parameters &parameters, const Pandora *const pPrimary
         return;
     }
 
+    // Disabling the cache saves memory with no runtime cost
+    ndsptree->SetCacheSize(0);
+
     std::unique_ptr<LArSP> larsp =
         parameters.m_dataFormat == Parameters::LArNDFormat::SPMC ? std::make_unique<LArSPMC>(ndsptree) : std::make_unique<LArSP>(ndsptree);
 
@@ -339,6 +342,8 @@ void ProcessSPEvents(const Parameters &parameters, const Pandora *const pPrimary
             std::cout << std::endl << "   PROCESSING EVENT: " << iEvt << std::endl << std::endl;
 
         ndsptree->GetEntry(iEvt);
+        // Free the buffers ROOT holds for this entry to save memory
+        ndsptree->DropBaskets();
 
         // Stop processing the event if we have too many space points: reco takes too long
         const int nSP = larsp->m_x->size();

@@ -150,6 +150,7 @@ void HierarchyAnalysisAlgorithm::SetEventRunMCIdInfo()
         // Sets m_event, m_run, m_subRun, m_unixTime, m_unixTimeUsec, m_startTime, m_endTime & m_triggers
         const int iEntry = m_count + m_eventsToSkip;
         m_eventTree->GetEntry(iEntry);
+        m_eventTree->DropBaskets();
 
         // Check if we should actually be pointing to a higher event number due to skipping some events in Pandora
         if (m_nhits < m_minHitsToSkip)
@@ -722,6 +723,9 @@ StatusCode HierarchyAnalysisAlgorithm::ReadSettings(const TiXmlHandle xmlHandle)
             m_eventTree = dynamic_cast<TTree *>(m_eventFile->Get(m_eventTreeName.c_str()));
             if (m_eventTree)
             {
+                // Disabling the cache saves memory with no runtime cost
+                m_eventTree->SetCacheSize(0);
+
                 // Only enable the event and run number leaves as well as the trigger timing.
                 // Also enable the vertex_id leaf
                 m_eventTree->SetBranchStatus("*", 0);
