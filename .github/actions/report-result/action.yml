@@ -1,12 +1,12 @@
 name: Report Reconstruction Results
-description: Aggregate matrix validation artifacts and update one PR comment with inline plots
+description: Report the results of the LArRecoND output file comparison.
 
 inputs:
   pull-request-number:
     description: Pull request number to comment on
     required: true
   github-token:
-    description: Token used by gh pr comment
+    description: Token used to create/edit the PR comment
     required: true
 
 runs:
@@ -26,26 +26,19 @@ runs:
         run-id: ${{ github.event.workflow_run.id }}
         github-token: ${{ inputs.github-token }}
 
-    - name: Setup CML
-      uses: iterative/setup-cml@v2
-
-    - name: Publish Images
-      shell: bash
-      env:
-        REPO_TOKEN: ${{ inputs.github-token }}
-      run: |
-        # Upload the distribution plots to the PR using CML, storing the links.
-        for img in reco-validation/*.png; do
-          if [[ -f "$img" ]]; then
-            cml publish "$img" --md >> "${img}.md"
-          fi
-        done
-
-    - name: Prepare PR Comment
+    - name: Update PR Comment
       uses: actions/github-script@v7
+      env:
+        PR_NUMBER: ${{ inputs.pull-request-number }}
       with:
+        github-token: ${{ inputs.github-token }}
         script: |
           const fs = require('fs');
+          const issue_number = Number(process.env.PR_NUMBER);
+          if (!Number.isInteger(issue_number) || issue_number <= 0) {
+            core.setFailed(`Invalid PR number: ${process.env.PR_NUMBER}`);
+            return;
+          }
           const marker = '<!-- lard-reco-ci-validation -->';
           const statusFiles = fs.readdirSync('reco-validation')
             .filter((file) => file.endsWith('-status.json'))
@@ -104,12 +97,6 @@ runs:
               return [...lines, 'No validation results were produced.', ''].join('\n');
             }
 
-            // Read any markdown plot links associated with this dataset.
-            const plotFiles = fs.readdirSync('reco-validation')
-              .filter((file) => file.startsWith(status.dataset_id) && file.endsWith('.png.md'))
-              .sort();
-            const plotsMd = plotFiles.map((file) => fs.readFileSync(`reco-validation/${file}`, 'utf8')).join('\n\n');
-
             const refs = summary.references || [];
             return [
               ...lines,
@@ -122,8 +109,6 @@ runs:
               '',
               `<sub>χ²/ndf compares shape to the reference: 🟡 ≥ ${CHI2_NOTABLE}, 🟠 ≥ ${CHI2_LARGE}, 🔴 ≥ ${CHI2_HUGE}. ` +
                 'Arrows show the direction of the mean shift. A large change is flagged for review and may be an improvement.</sub>',
-              '',
-              plotsMd,
             ].join('\n');
           });
 
@@ -136,21 +121,19 @@ runs:
             '# LArRecoND PR Validation',
             '',
             ...(sections.length > 0 ? sections : ['No dataset results were uploaded.', '']),
-            `[Download plots and ROOT output](${runUrl}#artifacts)`,
+            `[Download plots and ROOT output (workflow artifacts)](${runUrl}#artifacts)`,
             '',
             `Commit: \`${commit}\`  `,
             `Generated: ${timestamp} UTC`,
           ].join('\n');
 
-          fs.writeFileSync('reco-validation/comment.md', body);
-
-    - name: Update Single PR Comment
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.github-token }}
-        PR_NUMBER: ${{ inputs.pull-request-number }}
-      run: |
-        gh pr comment "$PR_NUMBER" \
-          --repo "$GITHUB_REPOSITORY" \
-          --edit-last --create-if-none \
-          --body-file reco-validation/comment.md
+          // Edit the existing bot marker comment if there is one, else create it.
+          const comments = await github.paginate(github.rest.issues.listComments, {
+            ...context.repo, issue_number, per_page: 100,
+          });
+          const existing = comments.find((c) => c.user?.type === 'Bot' && c.body?.startsWith(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+          } else {
+            await github.rest.issues.createComment({ ...context.repo, issue_number, body });
+          }
