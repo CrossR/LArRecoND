@@ -227,6 +227,7 @@ jobs:
            -e /pandora/data/processed_output.root \
            -g /pandora/data/geometry.root \
            -f SPMC \
+           -M \
            -n ${{ matrix.events }} -N
 
       # When comparing, grab the reference ROOT files for validation: the latest
