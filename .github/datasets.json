@@ -17,6 +17,6 @@
     "flags": "0 0 2",
     "xml": "PandoraSettings_LArRecoND_ThreeD_CheatedSlicing_RockMuTagging.xml",
     "run_type": "CRRemHitsSliceNu",
-    "events": 1
+    "events": 5
   }
 ]
