@@ -221,7 +221,8 @@ jobs:
         run: |
           source /pandora/setup.sh
           cd /pandora/data/
-          /pandora/LArRecoND/build/PandoraInterface \
+          /usr/bin/time -v -o /pandora/data/time-interface.txt \
+           /pandora/LArRecoND/build/PandoraInterface \
            -i /pandora/LArRecoND/settings/${{ matrix.xml }} \
            -r ${{ matrix.run_type }} \
            -e /pandora/data/processed_output.root \
@@ -244,7 +245,8 @@ jobs:
         run: |
           source /pandora/setup.sh
           cd /pandora/data/
-          /pandora/LArRecoND/build/PandoraOuterface \
+          /usr/bin/time -v -o /pandora/data/time-outerface.txt \
+           /pandora/LArRecoND/build/PandoraOuterface \
            -x /pandora/LArRecoND/settings/PandoraSettings_Outerface_Voxelize.xml \
            -f /pandora/data/LArRecoND.root \
            -g /pandora/data/geometry.root \

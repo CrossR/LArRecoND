@@ -52,6 +52,8 @@ runs:
         python3 "$GITHUB_WORKSPACE/validation/ciRecoValidation.py" \
           --input /pandora/data/LArRecoND.root \
           --outerface /pandora/data/Outerface.root \
+          --timing Interface=/pandora/data/time-interface.txt \
+          --timing Outerface=/pandora/data/time-outerface.txt \
           "${EXTRA_ARGS[@]}" \
           --dataset-id "${{ inputs.dataset-id }}" \
           --dataset-name "${{ inputs.dataset-name }}" \

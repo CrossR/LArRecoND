@@ -67,7 +67,8 @@ runs:
 
           const legend = '<sub>🟢 better · 🟡 slightly worse · 🔴 clearly worse (by more than 0.05). ' +
             'Well-reconstructed: a true particle with at least 50 2D hits, whose best PFO has ' +
-            'completeness and purity above 0.5. Truth matching uses 2D hits.</sub>';
+            'completeness and purity above 0.5. Truth matching uses 2D hits. ' +
+            'Run time and RAM vary between CI machines, so only changes over 10% are marked.</sub>';
 
           const commit = context.payload.workflow_run.head_sha;
           const timestamp = new Date().toISOString();

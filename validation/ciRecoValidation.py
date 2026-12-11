@@ -4,8 +4,8 @@ PandoraOuterface output is used when available, as it holds everything the
 PandoraInterface output is needed for here, plus the track/shower fits and PID.
 Otherwise the PandoraInterface output is used.
 
-Writes <dataset-id>.json (containing the markdown for the PR comment) and
-<dataset-id>.png.
+Writes <dataset-id>.json (containing the markdown for the PR comment),
+<dataset-id>.png and, if timings are given, <dataset-id>-perf.json.
 """
 
 import argparse
@@ -41,6 +41,12 @@ PARTICLE_TYPES = (
 # for the worse is red once it is larger than LARGE.
 UNCHANGED = 0.005
 LARGE = 0.05
+
+# Run time and memory vary between CI machines, so only larger relative changes
+# are marked, and tiny absolute ones are ignored.
+PERF_UNCHANGED = 0.10
+PERF_LARGE = 0.20
+PERF_MIN_CHANGE = {"time": 30, "per_event": 5, "memory": 100}  # seconds, seconds, MB
 
 EVENT_BRANCHES = ("run", "subRun", "event", "unixTime", "startTime")
 PFO_BRANCHES = (
@@ -312,6 +318,69 @@ def make_markdown(current, references, source, entries):
     return f"{note}\n\n{body}"
 
 
+def read_timing(path):
+    """Run time and peak memory from the output of GNU `time -v`."""
+    fields = {}
+    for line in Path(path).read_text().splitlines():
+        key, _, value = line.strip().rpartition(": ")
+        fields[key] = value
+    seconds = 0.0
+    for part in fields["Elapsed (wall clock) time (h:mm:ss or m:ss)"].split(":"):
+        seconds = 60 * seconds + float(part)
+    return {
+        "time": seconds,
+        "memory": int(fields["Maximum resident set size (kbytes)"]) / 1024,
+    }
+
+
+def show_perf(value, kind):
+    if value is None:
+        return "–"
+    if kind == "memory":
+        return f"{value:,.0f} MB"
+    if value < 10:
+        return f"{value:.1f}s"
+    minutes, seconds = divmod(round(value), 60)
+    return f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
+
+
+def change_perf(current, reference, kind):
+    if current is None or not reference:
+        return "–"
+    relative = (current - reference) / reference
+    text = signed(100 * relative, ".0f")
+    text += "" if text == "0" else "%"
+    if abs(relative) < PERF_UNCHANGED or abs(current - reference) < PERF_MIN_CHANGE[kind]:
+        return text
+    if relative < 0:
+        return f"🟢 {text}"
+    return f"🟡 {text}" if relative <= PERF_LARGE else f"🔴 {text}"
+
+
+def make_perf_markdown(current, references):
+    """Table of run time and memory use for each program."""
+    header = "| Performance | This run |"
+    divider = "| --- | ---: |"
+    for name in references:
+        header += f" {name} | Change |"
+        divider += " ---: | ---: |"
+    lines = [header, divider]
+    for program, measured in current.items():
+        for label, kind in (
+            ("run time", "time"),
+            ("time per event", "per_event"),
+            ("peak RAM", "memory"),
+        ):
+            if kind not in measured:
+                continue
+            line = f"| {program} {label} | {show_perf(measured[kind], kind)} |"
+            for reference in references.values():
+                value = reference.get(program, {}).get(kind)
+                line += f" {show_perf(value, kind)} | {change_perf(measured[kind], value, kind)} |"
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def chi2_ndf(counts, ref_counts):
     """Shape-only chi-squared per degree of freedom between two histograms."""
     used = (counts + ref_counts) > 0
@@ -399,6 +468,15 @@ def outerface_next_to(interface_path):
     return interface_path[: -len(suffix)] + "-Outerface.root"
 
 
+def perf_next_to(interface_path):
+    """The performance numbers saved alongside an Interface file, if any."""
+    suffix = "-LArRecoND.root"
+    path = Path(interface_path[: -len(suffix)] + "-perf.json")
+    if not interface_path.endswith(suffix) or not path.is_file():
+        return {}
+    return json.loads(path.read_text())
+
+
 def validate(args):
     if not Path(args.input).is_file() or Path(args.input).stat().st_size == 0:
         raise ValueError(f"Output file is missing or empty: {args.input}")
@@ -411,12 +489,13 @@ def validate(args):
     if len(run["n3DHits"]) == 0:
         raise ValueError("Output tree has entries but no reconstructed PFOs")
 
-    reference_runs = {}
+    reference_runs, reference_perf = {}, {}
     for spec in args.reference:
         name, path = parse_reference(spec)
         reference = load(path, outerface_next_to(path))
         if reference is not None and len(reference["n3DHits"]):
             reference_runs[name] = reference
+            reference_perf[name] = perf_next_to(path)
 
     particles = find_true_particles([run, *reference_runs.values()])
     values, arrays = measure(run, particles)
@@ -438,6 +517,23 @@ def validate(args):
         run["source"],
         run["entries"],
     )
+
+    perf = {}
+    for spec in args.timing:
+        program, path = parse_reference(spec)
+        if Path(path).is_file():
+            try:
+                perf[program] = read_timing(path)
+            except (KeyError, ValueError) as error:
+                print(f"Could not read timing file {path}: {error}", file=sys.stderr)
+    # An average, so it includes the start-up time (e.g. loading the geometry).
+    if "Interface" in perf:
+        perf["Interface"]["per_event"] = perf["Interface"]["time"] / run["entries"]
+    if perf:
+        perf_path = output_dir / f"{args.dataset_id}-perf.json"
+        perf_path.write_text(json.dumps(perf, indent=2) + "\n", encoding="utf-8")
+        markdown += "\n\n" + make_perf_markdown(perf, reference_perf)
+
     summary = {
         "dataset_id": args.dataset_id,
         "dataset_name": args.dataset_name,
@@ -467,6 +563,13 @@ def main():
         metavar="[NAME=]PATH",
         help="Interface output to compare against, e.g. main=x-LArRecoND.root. An "
         "x-Outerface.root next to it is used if present. May be repeated.",
+    )
+    parser.add_argument(
+        "--timing",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="Output of GNU `time -v` for a program. Missing files are skipped.",
     )
     args = parser.parse_args()
 
