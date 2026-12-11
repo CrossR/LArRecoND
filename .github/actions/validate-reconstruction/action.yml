@@ -11,6 +11,9 @@ inputs:
   binary-outcome:
     description: Outcome of the PandoraInterface step
     required: true
+  outerface-outcome:
+    description: Outcome of the PandoraOuterface step
+    required: true
   job-outcome:
     description: Outcome of the calling matrix job
     required: true
@@ -62,6 +65,7 @@ runs:
         BASELINE_LABEL: ${{ inputs.baseline-label }}
         JOB_OUTCOME: ${{ inputs.job-outcome }}
         BINARY_OUTCOME: ${{ inputs.binary-outcome }}
+        OUTERFACE_OUTCOME: ${{ inputs.outerface-outcome }}
         VALIDATION_OUTCOME: ${{ steps.validate-output.outcome }}
       run: |
         output_dir="$RUNNER_TEMP/reco-validation"
@@ -71,6 +75,10 @@ runs:
         if [[ -s /pandora/data/LArRecoND.root ]]; then
           root_file="${DATASET_ID}-LArRecoND.root"
           cp /pandora/data/LArRecoND.root "$output_dir/$root_file"
+        fi
+
+        if [[ -s /pandora/data/Outerface.root ]]; then
+          cp /pandora/data/Outerface.root "$output_dir/${DATASET_ID}-Outerface.root"
         fi
 
         if [[ -n "$BASELINE_LABEL" ]]; then
@@ -83,10 +91,12 @@ runs:
           --arg job_outcome "${JOB_OUTCOME:-failure}" \
           --arg binary_outcome "${BINARY_OUTCOME:-skipped}" \
           --arg validation_outcome "${VALIDATION_OUTCOME:-skipped}" \
+          --arg outerface_outcome "${OUTERFACE_OUTCOME:-skipped}" \
           --arg root_file "$root_file" \
           '{dataset_id: $dataset_id, dataset_name: $dataset_name,
             job_outcome: $job_outcome, binary_outcome: $binary_outcome,
             validation_outcome: $validation_outcome,
+            outerface_outcome: $outerface_outcome,
             root_file: (if $root_file == "" then null else $root_file end)}' \
           > "$output_dir/${DATASET_ID}-status.json"
 

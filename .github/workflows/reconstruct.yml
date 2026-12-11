@@ -230,6 +230,27 @@ jobs:
            -M \
            -n ${{ matrix.events }} -N
 
+      # PandoraOuterface's PID reads its dE/dx templates from CVMFS.
+      - name: Setup CVMFS
+        uses: cvmfs-contrib/github-action-cvmfs@v5
+        with:
+          cvmfs_repositories: larsoft.opensciencegrid.org
+
+      # Run the post-reconstruction (track/shower fits and PID) over the
+      # output of the step above. It can exit successfully without writing
+      # anything, so check the output file too.
+      - name: Run Outerface
+        id: outerface
+        run: |
+          source /pandora/setup.sh
+          cd /pandora/data/
+          /pandora/LArRecoND/build/PandoraOuterface \
+           -x /pandora/LArRecoND/settings/PandoraSettings_Outerface_Voxelize.xml \
+           -f /pandora/data/LArRecoND.root \
+           -g /pandora/data/geometry.root \
+           -o /pandora/data/Outerface.root
+          test -s /pandora/data/Outerface.root
+
       # When comparing, grab the reference ROOT files for validation: the latest
       # successful output from master, and the latest baseline run (a fixed
       # tag, see tag-baseline.yml). Either may be missing (no artifact yet, or
@@ -296,6 +317,7 @@ jobs:
           dataset-id: ${{ matrix.id }}
           dataset-name: ${{ matrix.name }}
           binary-outcome: ${{ steps.binary.outcome }}
+          outerface-outcome: ${{ steps.outerface.outcome }}
           job-outcome: ${{ job.status }}
           is-pull-request: ${{ inputs.compare-references }}
           references: ${{ steps.references.outputs.list }}

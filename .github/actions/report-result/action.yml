@@ -89,6 +89,7 @@ runs:
               `## ${name}`,
               '',
               `Job: ${outcome(status.job_outcome)} · PandoraInterface: ${outcome(status.binary_outcome)} · ` +
+                `PandoraOuterface: ${outcome(status.outerface_outcome)} · ` +
                 `Output validation: ${outcome(status.validation_outcome)} · ROOT file: ${status.root_file ? 'available' : 'missing'}`,
               '',
             ];
