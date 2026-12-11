@@ -262,7 +262,7 @@ jobs:
       - name: Download Main Reference File
         if: inputs.compare-references
         continue-on-error: true
-        uses: dawidd6/action-download-artifact@v3
+        uses: dawidd6/action-download-artifact@v28
         with:
           repo: PandoraPFAOrg/LArRecoND
           workflow: main.yml
@@ -274,7 +274,7 @@ jobs:
       - name: Download Tag Reference File
         if: inputs.compare-references
         continue-on-error: true
-        uses: dawidd6/action-download-artifact@v3
+        uses: dawidd6/action-download-artifact@v28
         with:
           repo: PandoraPFAOrg/LArRecoND
           workflow: tag-baseline.yml

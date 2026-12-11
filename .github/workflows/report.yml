@@ -36,7 +36,7 @@ jobs:
       # Download the artifact from the PR that triggered this workflow run. This
       # artifact contains the PR number.
       - name: Download PR Number
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             let allArtifacts = await github.rest.actions.listWorkflowRunArtifacts({

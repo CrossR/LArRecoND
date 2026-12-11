@@ -27,7 +27,7 @@ runs:
         github-token: ${{ inputs.github-token }}
 
     - name: Update PR Comment
-      uses: actions/github-script@v7
+      uses: actions/github-script@v8
       env:
         PR_NUMBER: ${{ inputs.pull-request-number }}
       with:
