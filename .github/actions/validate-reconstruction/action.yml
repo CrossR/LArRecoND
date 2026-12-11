@@ -56,6 +56,20 @@ runs:
           --dataset-name "${{ inputs.dataset-name }}" \
           --output-dir "$RUNNER_TEMP/reco-validation"
 
+    # Show the tables on the run's summary page too, which works for manual runs
+    # and forks, where there is no PR comment.
+    - name: Add Results to Run Summary
+      if: steps.validate-output.outcome == 'success'
+      shell: bash
+      env:
+        DATASET_ID: ${{ inputs.dataset-id }}
+        DATASET_NAME: ${{ inputs.dataset-name }}
+      run: |
+        {
+          echo "## $DATASET_NAME"
+          jq -r .markdown "$RUNNER_TEMP/reco-validation/${DATASET_ID}.json"
+        } >> "$GITHUB_STEP_SUMMARY"
+
     - name: Collect Status and ROOT Debug Output
       if: always()
       shell: bash

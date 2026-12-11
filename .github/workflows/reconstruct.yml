@@ -29,7 +29,7 @@ jobs:
   # Read the dataset matrix from the shared definition.
   datasets:
     runs-on: ubuntu-24.04
-    if: github.repository_owner == 'PandoraPFAOrg'
+    if: github.repository_owner == 'PandoraPFAOrg' || vars.RUN_CI == 'true'
     outputs:
       matrix: ${{ steps.read.outputs.matrix }}
     steps:
@@ -45,7 +45,7 @@ jobs:
     name: LArRecoND - ${{ matrix.compiler.c }}
 
     # Only run in the PandoraPFAOrg repos.
-    if: github.repository_owner == 'PandoraPFAOrg'
+    if: github.repository_owner == 'PandoraPFAOrg' || vars.RUN_CI == 'true'
 
     # Defines the build matrix, so what combinatorics of compiler etc. to test.
     strategy:
@@ -113,7 +113,7 @@ jobs:
   test:
     needs: [build, datasets]
     runs-on: ubuntu-24.04
-    if: github.repository_owner == 'PandoraPFAOrg'
+    if: github.repository_owner == 'PandoraPFAOrg' || vars.RUN_CI == 'true'
 
     # The datasets to test against live in datasets.json, shared by all callers.
     strategy:
@@ -251,7 +251,8 @@ jobs:
            -o /pandora/data/Outerface.root
           test -s /pandora/data/Outerface.root
 
-      # When comparing, grab the reference ROOT files for validation: the latest
+      # When comparing, grab the reference ROOT files for validation (always from
+      # upstream, so forks don't need their own): the latest
       # successful output from master, and the latest baseline run (a fixed
       # tag, see tag-baseline.yml). Either may be missing (no artifact yet, or
       # the workflow has never run so GitHub can't find it): not fatal, as the
@@ -261,6 +262,7 @@ jobs:
         continue-on-error: true
         uses: dawidd6/action-download-artifact@v3
         with:
+          repo: PandoraPFAOrg/LArRecoND
           workflow: main.yml
           name: reco-validation-${{ matrix.id }}
           path: /pandora/data/reference/main
@@ -272,6 +274,7 @@ jobs:
         continue-on-error: true
         uses: dawidd6/action-download-artifact@v3
         with:
+          repo: PandoraPFAOrg/LArRecoND
           workflow: tag-baseline.yml
           name: reco-validation-${{ matrix.id }}
           path: /pandora/data/reference/baseline
