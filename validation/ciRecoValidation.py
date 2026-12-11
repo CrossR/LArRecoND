@@ -1,3 +1,13 @@
+"""Summarise a LArRecoND CI output file and compare it with reference outputs.
+
+PandoraOuterface output is used when available, as it holds everything the
+PandoraInterface output is needed for here, plus the track/shower fits and PID.
+Otherwise the PandoraInterface output is used.
+
+Writes <dataset-id>.json (containing the markdown for the PR comment) and
+<dataset-id>.png.
+"""
+
 import argparse
 import json
 import sys
@@ -5,158 +15,372 @@ from pathlib import Path
 
 import awkward as ak
 import matplotlib
-import matplotlib.pyplot as plt
-import matplotlib.ticker as mticker
 import numpy as np
 import uproot
 
 matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
 
-PLOT_BRANCHES = (
-    ("n3DHits", "3D hits per PFO"),
-    ("trackScore", "Track score"),
-    ("energy", "Reconstructed energy"),
-    ("purity", "MC match purity"),
-    ("completeness", "MC match completeness"),
+# A true particle is considered if it has at least this many hits (summed over
+# the 2D views), and is well reconstructed if the PFO holding most of it has
+# completeness and purity above these cuts.
+MIN_TRUE_HITS = 50
+MIN_COMPLETENESS = 0.5
+MIN_PURITY = 0.5
+# PFOs smaller than this are not counted as pieces of a true particle.
+MIN_PIECE_HITS = 10
+
+PARTICLE_TYPES = (
+    ("muons", (13,)),
+    ("protons", (2212,)),
+    ("charged pions", (211,)),
+    ("electrons / photons", (11, 22)),
+)
+
+# Traffic lights: changes smaller than UNCHANGED are not marked, and a change
+# for the worse is red once it is larger than LARGE.
+UNCHANGED = 0.005
+LARGE = 0.05
+
+EVENT_BRANCHES = ("run", "subRun", "event", "unixTime", "startTime")
+PFO_BRANCHES = (
+    "sliceId", "n3DHits", "isShower", "isClearRockOrCosmic", "trackScore",
+    "gotMatch", "mcId", "mcNuId", "mcPDG", "nSharedHits", "completeness", "purity",
+)
+FIT_BRANCHES = ("trkfitLength", "trkfitContained", "trkfitPID_PDG", "shwrEnergy")
+
+CURRENT_COLOUR = "#d06b3c"
+REFERENCE_COLOURS = ("#2878a5", "#4c9a5a", "#8e6bb0")
+REFERENCE_STYLES = ("-", "--", ":")
+
+
+def read_file(path, source):
+    """Read one output file into flat per-PFO arrays."""
+    with uproot.open(path) as root_file:
+        tree = root_file["LArRecoND"]
+        wanted = EVENT_BRANCHES + PFO_BRANCHES
+        if source == "Outerface":
+            wanted += FIT_BRANCHES
+        missing = sorted(set(wanted) - set(tree.keys()))
+        if missing:
+            raise ValueError(f"Missing branches in {path}: {', '.join(missing)}")
+        data = tree.arrays(list(wanted))
+
+    entries = len(data)
+    per_event = ak.to_numpy(ak.num(data["n3DHits"]))
+    run = {
+        name: ak.to_numpy(ak.flatten(data[name]))
+        for name in wanted
+        if name not in EVENT_BRANCHES
+    }
+    events = list(zip(*(ak.to_numpy(data[name]).tolist() for name in EVENT_BRANCHES)))
+    run["eventKey"] = [key for key, n in zip(events, per_event) for _ in range(n)]
+    run["entries"] = entries
+    run["source"] = source
+    return run
+
+
+def load(interface_path, outerface_path):
+    """Load the Outerface output if usable, else the Interface output."""
+    for path, source in ((outerface_path, "Outerface"), (interface_path, "Interface")):
+        if path is None or not Path(path).is_file() or Path(path).stat().st_size == 0:
+            continue
+        try:
+            return read_file(path, source)
+        except Exception as error:
+            print(f"Could not use {source} file {path}: {error}", file=sys.stderr)
+    return None
+
+
+def particle_key(run, i):
+    return (run["eventKey"][i], int(run["mcNuId"][i]), int(run["mcId"][i]))
+
+
+def find_true_particles(runs):
+    """{key: |PDG|} of the true particles matched by any of the runs.
+
+    The files only list true particles that some PFO matched, so the union is
+    used, so that a particle lost by one run still counts against it.
+    """
+    particles = {}
+    for run in runs:
+        for i in np.flatnonzero((run["gotMatch"] == 1) & (run["completeness"] > 0)):
+            if run["nSharedHits"][i] / run["completeness"][i] >= MIN_TRUE_HITS - 0.5:
+                particles[particle_key(run, i)] = abs(int(run["mcPDG"][i]))
+    return particles
+
+
+def median(values):
+    return float(np.median(values)) if len(values) else None
+
+
+def measure(run, particles):
+    """All the numbers for one run, plus the arrays used for plotting."""
+    best, pieces = {}, {}
+    for i in np.flatnonzero(run["gotMatch"] == 1):
+        key = particle_key(run, i)
+        if key not in best or run["completeness"][i] > best[key][0]:
+            best[key] = (run["completeness"][i], run["purity"][i])
+        if run["purity"][i] > MIN_PURITY and run["n3DHits"][i] >= MIN_PIECE_HITS:
+            pieces[key] = pieces.get(key, 0) + 1
+
+    completeness = np.array([best.get(key, (0, 0))[0] for key in particles])
+    purity = np.array([best.get(key, (0, 0))[1] for key in particles])
+    n_pieces = np.array([pieces.get(key, 0) for key in particles])
+    good = (completeness > MIN_COMPLETENESS) & (purity > MIN_PURITY)
+    pdgs = np.array(list(particles.values()))
+
+    hits = run["n3DHits"]
+    scored = run["trackScore"] >= 0
+    track = run["isShower"] == 0
+
+    values = {
+        "good": (int(good.sum()), len(particles)),
+        "pieces": float(n_pieces.mean()) if len(particles) else None,
+        "completeness": float(np.average(run["completeness"], weights=hits)),
+        "purity": float(np.average(run["purity"], weights=hits)),
+        "slices": len(set(zip(run["eventKey"], run["sliceId"].tolist()))),
+        "pfos": len(hits),
+        "tracks": int(track.sum()),
+        "showers": int((~track & scored).sum()),
+        "unclassified": int((~track & ~scored).sum()),
+        "rock": int((run["isClearRockOrCosmic"] == 1).sum()),
+    }
+    for name, codes in PARTICLE_TYPES:
+        mask = np.isin(pdgs, codes)
+        values[name] = (int(good[mask].sum()), int(mask.sum()))
+
+    arrays = {
+        "completeness": completeness,
+        "purity": purity,
+        "pieces": n_pieces,
+        "hits": hits,
+    }
+
+    if run["source"] == "Outerface":
+        length = run["trkfitLength"][track]
+        energy = run["shwrEnergy"][~track & scored]
+        arrays["length"] = length[length > 0]
+        arrays["energy"] = energy[energy > 0]
+        values["length"] = median(arrays["length"])
+        values["contained"] = int(run["trkfitContained"][track].sum())
+        values["energy"] = median(arrays["energy"])
+
+        # PID, for PFOs which are a good match to a true muon or proton.
+        pid = np.abs(run["trkfitPID_PDG"])
+        matched = (
+            (run["gotMatch"] == 1)
+            & (run["completeness"] > MIN_COMPLETENESS)
+            & (run["purity"] > MIN_PURITY)
+            & (pid != 0)
+        )
+        for key, code in (("pid_muon", 13), ("pid_proton", 2212)):
+            mask = matched & (np.abs(run["mcPDG"]) == code)
+            if mask.any():
+                values[key] = (int((pid[mask] == code).sum()), int(mask.sum()))
+
+    return values, arrays
+
+
+# (label, key, kind). The kind sets the formatting and whether a change is
+# marked: "good" (n / total, higher is better), "lower" (lower is better),
+# "higher" (higher is better) or "count"/"number" (neither).
+SECTIONS = (
+    ("Physics", (
+        ("Well-reconstructed particles", "good", "good"),
+        *((f"↳ {name}", name, "good") for name, _ in PARTICLE_TYPES),
+        ("PFOs per true particle", "pieces", "lower"),
+        ("Completeness (hit-weighted)", "completeness", "higher"),
+        ("Purity (hit-weighted)", "purity", "higher"),
+    )),
+    ("Output", (
+        ("Slices with a PFO", "slices", "count"),
+        ("PFOs", "pfos", "count"),
+        ("Tracks", "tracks", "count"),
+        ("Showers", "showers", "count"),
+        ("Not classified", "unclassified", "count"),
+        ("Tagged as rock or cosmic", "rock", "count"),
+    )),
+    ("Fits and PID (Outerface)", (
+        ("Median track length [cm]", "length", "number"),
+        ("Contained tracks", "contained", "count"),
+        ("Median shower energy", "energy", "number"),
+        ("Muons identified as muons", "pid_muon", "good"),
+        ("Protons identified as protons", "pid_proton", "good"),
+    )),
 )
 
 
-N_BINS = 50
-HEAVY_TAILED = ("n3DHits", "energy")  # robust range and log bins
-LOG_SPAN = 100  # use log bins when the (robust) range spans more than this
-MIN_RATIO_COUNTS = 5  # hide ratio points with fewer counts than this
-CURRENT_COLOUR = "#d06b3c"
-REFERENCE_COLOURS = ("#2878a5", "#4c9a5a", "#8e6bb0", "#b8a02a", "#6b6b6b")
-REFERENCE_STYLES = ("-", "--", ":", "-.")
+def show(value, kind):
+    if value is None:
+        return "–"
+    if kind == "good":
+        return f"{value[0]:,} / {value[1]:,}"
+    if kind == "count":
+        return f"{value:,}"
+    if kind == "number":
+        return f"{value:,.1f}"
+    return f"{value:.2f}"
 
 
-def finite(values):
-    values = np.asarray(values, dtype=np.float64)
-    return values[np.isfinite(values)]
+def signed(value, spec):
+    text = format(abs(value), spec)
+    if float(text.replace(",", "")) == 0:
+        return "0"
+    return ("+" if value > 0 else "−") + text
 
 
-def make_bins(values, ref_arrays=(), integer=False, heavy_tail=False):
-    """Common bin edges for the current and all reference values.
+def change(current, reference, kind):
+    """The change from the reference, with a traffic light where meaningful."""
+    if current is None or reference is None:
+        return "–"
 
-    Bounded quantities use the full range. For heavy_tail quantities the range
-    is robust to outliers (0.5-99.5 percentiles of the pooled values; values
-    outside it are put in the edge bins by hist()), and strictly positive ones
-    get log-spaced bins, as a linear axis would squash them into one bin.
-    """
-    arrays = [a for a in (values, *ref_arrays) if a is not None and a.size]
-    if not arrays:
-        return np.linspace(0.0, 1.0, N_BINS + 1)
+    if kind == "count":
+        return signed(current - reference, ",")
+    if kind == "number":
+        return signed(current - reference, ",.1f")
 
-    pooled = np.concatenate(arrays)
-    low, high = pooled.min(), pooled.max()
-    if integer and high - low < N_BINS:
-        return np.arange(np.floor(low), np.floor(high) + 2) - 0.5
-
-    if heavy_tail:
-        low, high = np.percentile(pooled, [0.5, 99.5])
-    if integer:
-        low, high = np.floor(low), np.ceil(high)
-    if high <= low:
-        low, high = pooled.min() - 0.5, pooled.max() + 0.5
-    if heavy_tail and low > 0 and high / low > LOG_SPAN:
-        return np.geomspace(low, high, N_BINS + 1)
-    if integer:
-        step = max(1, int(np.ceil((high - low) / N_BINS)))
-        return np.arange(low, high + step, step) - 0.5
-    return np.linspace(low, high, N_BINS + 1)
-
-
-def is_log_bins(bins):
-    widths = np.diff(bins)
-    return bins[0] > 0 and not np.allclose(widths, widths[0])
-
-
-def hist(values, bins):
-    """Histogram with outliers folded into the first and last bins."""
-    return np.histogram(np.clip(values, bins[0], bins[-1]), bins=bins)[0]
-
-
-def chi2_test(values, ref_values, bins):
-    """Shape-only chi-squared between two histograms with differing totals.
-
-    Uses chi2 = sum (sqrt(N_ref/N) n - sqrt(N/N_ref) n_ref)^2 / (n + n_ref) over
-    bins that are populated in at least one histogram, with ndf = bins - 1.
-    Returns (chi2, ndf), or (-1, -1) if the test is not possible.
-    """
-    if values is None or ref_values is None or values.size == 0 or ref_values.size == 0:
-        return -1.0, -1
-
-    n = hist(values, bins)
-    n_ref = hist(ref_values, bins)
-    used = (n + n_ref) > 0
-    ndf = int(used.sum()) - 1
-    if ndf < 1:
-        return -1.0, -1
-
-    scale = np.sqrt(n_ref.sum() / n.sum())
-    diff = scale * n[used] - n_ref[used] / scale
-    chi2 = float(np.sum(diff**2 / (n[used] + n_ref[used])))
-    return chi2, ndf
-
-
-def compare(values, ref_values, bins):
-    """chi2 comparison of values against one reference (-1 if unavailable)."""
-    chi2, ndf = chi2_test(values, ref_values, bins)
-    return {
-        "chi2": chi2,
-        "ndf": ndf,
-        "chi2_ndf": chi2 / ndf if ndf > 0 else -1.0,
-        "ref_mean": float(ref_values.mean())
-        if ref_values is not None and ref_values.size
-        else None,
-    }
-
-
-def describe(values, refs=None, bins=None):
-    """Summary statistics plus chi2 against each reference.
-
-    refs maps reference name -> values. Per-reference results are under
-    "comparisons"; the first reference's results are also copied to the top
-    level (chi2, ndf, chi2_ndf, ref_mean), all -1/None if there are none.
-    """
-    values = finite(values)
-    refs = {name: finite(ref) for name, ref in (refs or {}).items()}
-
-    if bins is None:
-        bins = make_bins(values, refs.values())
-    comparisons = {name: compare(values, ref, bins) for name, ref in refs.items()}
-    primary = next(iter(comparisons.values()), compare(values, None, bins))
-
-    if values.size == 0:
-        base = {
-            "count": 0,
-            "min": None,
-            "max": None,
-            "mean": None,
-            "std": None,
-            "median": None,
-        }
+    if kind == "good":
+        if not current[1] or not reference[1]:
+            return "–"
+        better = current[0] / current[1] - reference[0] / reference[1]
+        same_total = current[1] == reference[1]
+        if same_total:
+            text = signed(current[0] - reference[0], ",")
+        else:
+            text = signed(100 * better, ".1f") + ("" if abs(better) < 0.0005 else " pts")
     else:
-        base = {
-            "count": int(values.size),
-            "min": float(values.min()),
-            "max": float(values.max()),
-            "mean": float(values.mean()),
-            "std": float(values.std()),
-            "median": float(np.median(values)),
-        }
-    return {**base, **primary, "comparisons": comparisons}
+        difference = current - reference
+        text = signed(difference, ".2f")
+        better = difference
+        if kind == "lower":
+            better = -difference / reference if reference else -difference
+
+    if abs(better) < UNCHANGED:
+        return text
+    if better > 0:
+        return f"🟢 {text}"
+    # A single particle is never more than a warning, however small the sample.
+    one_particle = kind == "good" and abs(current[0] - reference[0]) <= 1
+    return f"🟡 {text}" if -better <= LARGE or one_particle else f"🔴 {text}"
 
 
-def read_tree(tree):
-    """Return (PFOs per event, {branch: flattened values}) from a LArRecoND tree."""
-    cluster_ids = tree["clusterId"].array(library="ak")
-    pfps_per_event = ak.to_numpy(ak.num(cluster_ids, axis=1))
-    branch_values = {
-        branch: ak.to_numpy(ak.flatten(tree[branch].array(library="ak"), axis=None))
-        for branch, _ in PLOT_BRANCHES
-    }
-    return pfps_per_event, branch_values
+def make_markdown(current, references, source, entries):
+    """Tables of the current values against each reference."""
+    # References with identical results share a column.
+    columns = []
+    for name, values in references.items():
+        for column in columns:
+            if column[1] == values:
+                column[0].append(name)
+                break
+        else:
+            columns.append(([name], values))
+
+    tables = []
+    for title, rows in SECTIONS:
+        rows = [row for row in rows if row[1] in current]
+        if not rows:
+            continue
+        header = f"| {title} | This run |"
+        divider = "| --- | ---: |"
+        for names, _ in columns:
+            header += f" {' = '.join(names)} | Change |"
+            divider += " ---: | ---: |"
+        lines = [header, divider]
+        for label, key, kind in rows:
+            line = f"| {label} | {show(current[key], kind)} |"
+            for _, values in columns:
+                reference = values.get(key)
+                line += f" {show(reference, kind)} | {change(current[key], reference, kind)} |"
+            lines.append(line)
+        tables.append("\n".join(lines))
+
+    note = f"{entries} event{'s' if entries != 1 else ''}, from {source} output."
+    if source != "Outerface":
+        note += " Outerface output was not available, so there are no fit or PID results."
+    body = "\n\n".join(tables)
+
+    if not columns:
+        return f"{note} No reference to compare with.\n\n{body}"
+    if all(values == current for _, values in columns):
+        names = ", ".join(references)
+        return (
+            f"{note}\n\n**No change** vs {names}.\n\n"
+            f"<details><summary>Show values</summary>\n\n{body}\n\n</details>"
+        )
+    return f"{note}\n\n{body}"
+
+
+def chi2_ndf(counts, ref_counts):
+    """Shape-only chi-squared per degree of freedom between two histograms."""
+    used = (counts + ref_counts) > 0
+    if used.sum() < 2 or not counts.sum() or not ref_counts.sum():
+        return None
+    scale = np.sqrt(ref_counts.sum() / counts.sum())
+    difference = scale * counts[used] - ref_counts[used] / scale
+    return float(np.sum(difference**2 / (counts[used] + ref_counts[used])) / (used.sum() - 1))
+
+
+def make_plots(path, title, current, references):
+    """Overlay the current distributions on each reference."""
+    panels = [
+        ("completeness", "Completeness of best match", "True particles", np.linspace(0, 1, 21)),
+        ("purity", "Purity of best match", "True particles", np.linspace(0, 1, 21)),
+        ("pieces", "PFOs per true particle", "True particles", np.arange(0, 17) - 0.5),
+        ("hits", "3D hits per PFO", "PFOs", None),
+    ]
+    if "length" in current:
+        panels += [
+            ("length", "Fitted track length [cm]", "Tracks", None),
+            ("energy", "Fitted shower energy", "Showers", None),
+        ]
+
+    n_rows = (len(panels) + 1) // 2
+    figure, axes = plt.subplots(n_rows, 2, figsize=(12, 3.6 * n_rows), constrained_layout=True)
+    for axis, (key, label, ylabel, bins) in zip(axes.flat, panels):
+        series = [("This run", current[key], CURRENT_COLOUR, "-", 2.0)]
+        for index, (name, arrays) in enumerate(references.items()):
+            if key in arrays:
+                series.append((
+                    name, arrays[key], REFERENCE_COLOURS[index % 3],
+                    REFERENCE_STYLES[index % 3], 1.4,
+                ))
+
+        log_x = bins is None
+        if log_x:
+            pooled = np.concatenate([values for _, values, *_ in series])
+            pooled = pooled[pooled > 0]
+            low, high = (pooled.min(), pooled.max()) if pooled.size else (1, 10)
+            bins = np.geomspace(low, max(high, low * 10), 31)
+
+        # References first, so this run is drawn on top. Later references are
+        # dashed or dotted, so one matching an earlier one stays visible.
+        histograms = [
+            np.histogram(np.clip(values, bins[0], bins[-1]), bins=bins)[0]
+            for _, values, *_ in series
+        ]
+        for index in [*range(1, len(series)), 0]:
+            name, _, colour, style, width = series[index]
+            if index:
+                score = chi2_ndf(histograms[0], histograms[index])
+                if score is not None:
+                    name += f"  ($\\chi^2$/ndf {score:.2f})"
+            axis.stairs(
+                histograms[index], bins, label=name, color=colour,
+                linestyle=style, linewidth=width,
+            )
+
+        if log_x:
+            axis.set_xscale("log")
+        axis.set_xlabel(label + (" (last bin includes overflow)" if key == "pieces" else ""))
+        axis.set_ylabel(ylabel)
+        axis.grid(alpha=0.25)
+        axis.legend(fontsize=8)
+
+    figure.suptitle(title, fontsize=14)
+    figure.savefig(path, dpi=150)
+    plt.close(figure)
 
 
 def parse_reference(spec):
@@ -167,286 +391,87 @@ def parse_reference(spec):
     return Path(spec).stem, spec
 
 
-def populate_stats(file_path):
-    """Read a reference file; returns None (with a message) if unusable."""
-    if file_path is None:
+def outerface_next_to(interface_path):
+    """The Outerface file saved alongside an Interface file in a CI artifact."""
+    suffix = "-LArRecoND.root"
+    if not interface_path.endswith(suffix):
         return None
-
-    file_path = Path(file_path).expanduser()
-
-    if not file_path.is_file():
-        print(f"File is missing: {file_path}", file=sys.stderr)
-        return None
-
-    if file_path.stat().st_size == 0:
-        print(f"File is empty: {file_path}", file=sys.stderr)
-        return None
-
-    with uproot.open(file_path) as root_file:
-        if "LArRecoND" not in root_file:
-            print(f"Missing LArRecoND tree in reference file: {file_path}", file=sys.stderr)
-            return None
-
-        tree = root_file["LArRecoND"]
-        missing = {"clusterId", *(b for b, _ in PLOT_BRANCHES)} - set(tree.keys())
-        if missing:
-            print(f"Reference file is missing branches: {', '.join(sorted(missing))}", file=sys.stderr)
-            return None
-
-        return read_tree(tree)
+    return interface_path[: -len(suffix)] + "-Outerface.root"
 
 
-def load_references(reference_specs):
-    """Load every usable reference as {name: (pfps_per_event, branch_values)}."""
-    references = {}
-    for spec in reference_specs or []:
+def validate(args):
+    if not Path(args.input).is_file() or Path(args.input).stat().st_size == 0:
+        raise ValueError(f"Output file is missing or empty: {args.input}")
+
+    run = load(args.input, args.outerface)
+    if run is None:
+        raise ValueError(f"No usable output file: {args.input}")
+    if run["entries"] == 0:
+        raise ValueError("Output tree has no entries")
+    if len(run["n3DHits"]) == 0:
+        raise ValueError("Output tree has entries but no reconstructed PFOs")
+
+    reference_runs = {}
+    for spec in args.reference:
         name, path = parse_reference(spec)
-        base, suffix = name, 2
-        while name in references:
-            name, suffix = f"{base}_{suffix}", suffix + 1
-        loaded = populate_stats(path)
-        if loaded is not None:
-            references[name] = loaded
-    return references
+        reference = load(path, outerface_next_to(path))
+        if reference is not None and len(reference["n3DHits"]):
+            reference_runs[name] = reference
 
+    particles = find_true_particles([run, *reference_runs.values()])
+    values, arrays = measure(run, particles)
+    references = {name: measure(ref, particles) for name, ref in reference_runs.items()}
 
-def draw_panel(figure, spec, title, xlabel, ylabel, values, refs, bins, comparisons):
-    """Draw one distribution; with references, add normalised overlays + ratio."""
-    refs = {name: ref for name, ref in refs.items() if ref.size}
-    has_ref = bool(refs)
-    if has_ref:
-        inner = spec.subgridspec(2, 1, height_ratios=(3, 1), hspace=0.05)
-        axis = figure.add_subplot(inner[0])
-        ratio_axis = figure.add_subplot(inner[1], sharex=axis)
-        axis.tick_params(labelbottom=False)
-    else:
-        axis = figure.add_subplot(spec)
-        ratio_axis = None
-
-    axis.set_title(title)
-
-    if values.size == 0:
-        axis.text(0.5, 0.5, "No values", ha="center", va="center", transform=axis.transAxes)
-        return
-
-    # Compare shapes (unit area) when references are present, as the samples
-    # generally contain different numbers of PFOs.
-    n = hist(values, bins)
-    clipped = np.mean((values < bins[0]) | (values > bins[-1]))
-    log_x = is_log_bins(bins)
-    cur_norm = n.sum() if has_ref else 1.0
-    cur = n / cur_norm
-    centres = 0.5 * (bins[1:] + bins[:-1])
-    widths = np.diff(bins)
-
-    if not has_ref:
-        axis.stairs(cur, bins, fill=True, color=CURRENT_COLOUR, alpha=0.6)
-        axis.stairs(cur, bins, color=CURRENT_COLOUR, linewidth=1.2)
-        axis.set_xlabel(xlabel)
-        axis.set_ylabel(ylabel)
-    else:
-        ratio_axis.axhline(1.0, color="black", linewidth=0.8)
-        for index, (name, ref_values) in enumerate(refs.items()):
-            colour = REFERENCE_COLOURS[index % len(REFERENCE_COLOURS)]
-            style = REFERENCE_STYLES[index % len(REFERENCE_STYLES)]
-            n_ref = hist(ref_values, bins)
-            ref = n_ref / n_ref.sum()
-            if index == 0:
-                axis.stairs(ref, bins, fill=True, color=colour, alpha=0.25)
-            axis.stairs(ref, bins, color=colour, linewidth=1.4, linestyle=style, label=name)
-
-            # Ratio of current to this reference, offset a little per
-            # reference so overlapping points stay readable.
-            ok = (n_ref >= MIN_RATIO_COUNTS) & (n >= MIN_RATIO_COUNTS)
-            ratio = np.full(len(cur), np.nan)
-            err = np.full(len(cur), np.nan)
-            ratio[ok] = cur[ok] / ref[ok]
-            err[ok] = np.sqrt(n[ok]) / cur_norm / ref[ok]
-            offset = (index - (len(refs) - 1) / 2) * 0.25 * widths
-            ratio_axis.errorbar(
-                centres + offset, ratio, yerr=err, fmt="o", color=colour,
-                markersize=3, elinewidth=1,
-            )
-
-        # Poisson errors on the current file, propagated through the normalisation.
-        axis.errorbar(
-            centres, cur, yerr=np.sqrt(n) / cur_norm, fmt="none",
-            ecolor=CURRENT_COLOUR, elinewidth=1, capsize=0,
-        )
-        axis.stairs(cur, bins, color=CURRENT_COLOUR, linewidth=1.8, label="Current")
-
-        # Ticks stop short of the limits so labels don't collide where the
-        # main and ratio axes meet.
-        ratio_axis.set_ylim(0, 2)
-        ratio_axis.set_yticks([0.5, 1.0, 1.5])
-        ratio_axis.set_ylabel("Ratio")
-        ratio_axis.set_xlabel(xlabel)
-        axis.set_ylabel("Fraction (unit area)")
-        axis.legend(loc="upper right", fontsize=8)
-
-        lines = []
-        for name in refs:
-            comparison = comparisons[name]
-            if comparison["ndf"] > 0:
-                lines.append(
-                    f"$\\chi^2$/ndf vs {name}: {comparison['chi2']:.1f}/{comparison['ndf']}"
-                    f" = {comparison['chi2_ndf']:.2f}"
-                )
-            else:
-                lines.append(f"$\\chi^2$ vs {name}: n/a")
-        axis.text(
-            0.03, 0.95, "\n".join(lines), transform=axis.transAxes, va="top", fontsize=8,
-            bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.8, "edgecolor": "0.7"},
-        )
-
-    axis.margins(x=0)
-    axis.grid(alpha=0.25)
-    axis.yaxis.set_major_locator(mticker.MaxNLocator(nbins=6, prune="lower"))
-    if has_ref:
-        # Leave headroom for the legend and chi2 box.
-        top = max(cur.max(), *(hist(r, bins).max() / r.size for r in refs.values()))
-        axis.set_ylim(0, top * (1.2 + 0.1 * len(refs)))
-
-    bottom_axis = ratio_axis if has_ref else axis
-    if log_x:
-        bottom_axis.set_xscale("log")
-        bottom_axis.xaxis.set_major_formatter(mticker.EngFormatter())
-    else:
-        bottom_axis.xaxis.set_major_locator(mticker.MaxNLocator(nbins=6))
-        if max(abs(bins[0]), abs(bins[-1])) >= 1000:
-            bottom_axis.xaxis.set_major_formatter(mticker.EngFormatter())
-    if clipped > 0:
-        bottom_axis.set_xlabel(f"{xlabel}  (outliers, {clipped:.1%}, in edge bins)")
-    if ratio_axis is not None:
-        ratio_axis.grid(alpha=0.25)
-
-
-def validate_and_plot(input_path, dataset_id, dataset_name, output_dir, reference_specs):
-    input_path = Path(input_path).expanduser()
-    output_dir = Path(output_dir).expanduser()
-
-    if not input_path.is_file() or input_path.stat().st_size == 0:
-        raise ValueError(f"Output file is missing or empty: {input_path}")
-
-    with uproot.open(input_path) as root_file:
-        if "LArRecoND" not in root_file:
-            raise ValueError(f"Missing LArRecoND tree in {input_path}")
-
-        tree = root_file["LArRecoND"]
-        entries = int(tree.num_entries)
-        if entries == 0:
-            raise ValueError(f"LArRecoND tree has no entries: {input_path}")
-
-        branches = set(tree.keys())
-        required_branches = {"clusterId", *(branch for branch, _ in PLOT_BRANCHES)}
-        missing_branches = sorted(required_branches - branches)
-        if missing_branches:
-            raise ValueError(
-                f"Missing required branches: {', '.join(missing_branches)}"
-            )
-
-        pfps_per_event, branch_values = read_tree(tree)
-
-    pfp_total = int(np.sum(pfps_per_event))
-    if pfp_total == 0:
-        raise ValueError(
-            f"LArRecoND tree has entries but no reconstructed PFOs: {input_path}"
-        )
-
-    # Read in any reference files so the distributions can be compared.
-    references = load_references(reference_specs)
-
-    # (key, title, xlabel, ylabel, current values, {ref name: values}, integer bins,
-    #  heavy tailed)
-    panels = [
-        (
-            "pfps_per_event", "Reconstructed PFOs per event", "PFO count", "Events",
-            finite(pfps_per_event),
-            {name: finite(ref[0]) for name, ref in references.items()}, True, False,
-        )
-    ]
-    for branch, title in PLOT_BRANCHES:
-        panels.append(
-            (
-                branch, title, branch, "PFOs", finite(branch_values[branch]),
-                {name: finite(ref[1][branch]) for name, ref in references.items()},
-                branch == "n3DHits",
-                branch in HEAVY_TAILED,
-            )
-        )
-
+    output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    figure = plt.figure(figsize=(15, 9), constrained_layout=False)
-    grid = figure.add_gridspec(2, 3, hspace=0.35, wspace=0.25)
-
-    stats = {}
-    for index, (key, title, xlabel, ylabel, values, refs, integer, heavy) in enumerate(panels):
-        bins = make_bins(values, refs.values(), integer=integer, heavy_tail=heavy)
-        stats[key] = describe(values, refs, bins)
-        draw_panel(
-            figure, grid[index // 3, index % 3], title, xlabel, ylabel, values,
-            refs, bins, stats[key]["comparisons"],
-        )
-
-    suffix = " (vs " + ", ".join(references) + ")" if references else ""
-    figure.suptitle(
-        f"{dataset_name}: {entries} events, {pfp_total:,} PFOs{suffix}", fontsize=14
+    plot_path = output_dir / f"{args.dataset_id}.png"
+    make_plots(
+        plot_path,
+        f"{args.dataset_name} ({run['source']} output, events: {run['entries']})",
+        arrays,
+        {name: ref[1] for name, ref in references.items()},
     )
-    figure.subplots_adjust(top=0.9, bottom=0.07, left=0.06, right=0.98)
-    plot_path = output_dir / f"{dataset_id}.png"
-    figure.savefig(plot_path, dpi=150)
-    plt.close(figure)
 
-    event_stats = stats["pfps_per_event"]
-    branch_stats = [{"branch": branch, **stats[branch]} for branch, _ in PLOT_BRANCHES]
-
+    markdown = make_markdown(
+        values,
+        {name: ref[0] for name, ref in references.items()},
+        run["source"],
+        run["entries"],
+    )
     summary = {
-        "dataset_id": dataset_id,
-        "dataset_name": dataset_name,
-        "entries": entries,
-        "pfp_total": pfp_total,
-        "references": list(references),
-        "pfps_per_event": [int(value) for value in pfps_per_event],
-        "event_stats": event_stats,
-        "branch_stats": branch_stats,
+        "dataset_id": args.dataset_id,
+        "dataset_name": args.dataset_name,
+        "source": run["source"],
+        "entries": run["entries"],
+        "values": values,
+        "references": {name: ref[0] for name, ref in references.items()},
+        "markdown": markdown,
         "plot": plot_path.name,
     }
-    summary_path = output_dir / f"{dataset_id}.json"
+    summary_path = output_dir / f"{args.dataset_id}.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+    print(markdown)
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Validate and plot a LArRecoND ROOT output file."
-    )
-    parser.add_argument("--input", required=True, help="LArRecoND.root path")
+    parser = argparse.ArgumentParser(description="Validate and summarise LArRecoND output.")
+    parser.add_argument("--input", required=True, help="PandoraInterface output file")
+    parser.add_argument("--outerface", help="PandoraOuterface output file, used if present")
     parser.add_argument("--dataset-id", required=True, help="Stable dataset identifier")
-    parser.add_argument(
-        "--dataset-name", required=True, help="Human-readable dataset name"
-    )
-    parser.add_argument(
-        "--output-dir", required=True, help="Directory for JSON summary and plot"
-    )
+    parser.add_argument("--dataset-name", required=True, help="Human-readable dataset name")
+    parser.add_argument("--output-dir", required=True, help="Directory for the summary and plot")
     parser.add_argument(
         "--reference",
-        required=False,
         action="append",
-        metavar="[NAME=]PATH",
-        help="Reference ROOT file to compare against, e.g. main=ref.root. "
-        "May be given multiple times; unnamed files are named after their stem.",
         default=[],
+        metavar="[NAME=]PATH",
+        help="Interface output to compare against, e.g. main=x-LArRecoND.root. An "
+        "x-Outerface.root next to it is used if present. May be repeated.",
     )
     args = parser.parse_args()
 
     try:
-        validate_and_plot(
-            args.input,
-            args.dataset_id,
-            args.dataset_name,
-            args.output_dir,
-            args.reference,
-        )
+        validate(args)
     except Exception as error:
         print(f"CI validation failed: {error}", file=sys.stderr)
         return 1
