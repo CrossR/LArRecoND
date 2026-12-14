@@ -149,36 +149,52 @@ jobs:
         run: |
           mkdir -p /pandora/data
 
-      # Generate a unique hash key for the data files, so we can cache them.
-      - name: Generate URL Hash Key
+      # Generate a hash key per file, so they are cached separately: changing
+      # one URL then doesn't mean downloading the other file again.
+      - name: Generate URL Hash Keys
         id: url-key
         shell: bash
         run: |
-          hash=$(printf '%s|%s' '${{ matrix.data_url }}' '${{ matrix.geometry_url }}' | sha256sum | cut -d ' ' -f 1)
-          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          data_hash=$(printf '%s' '${{ matrix.data_url }}' | sha256sum | cut -d ' ' -f 1)
+          geometry_hash=$(printf '%s' '${{ matrix.geometry_url }}' | sha256sum | cut -d ' ' -f 1)
+          echo "data=data-$data_hash" >> "$GITHUB_OUTPUT"
+          echo "geometry=geometry-$geometry_hash" >> "$GITHUB_OUTPUT"
 
       # Already have a cache for these files? Grab it!
-      - name: Cache Data Files
+      - name: Cache Data File
         id: cache-data
         uses: actions/cache/restore@v6
         with:
-          path: |
-            /pandora/data/*.hdf5
-            /pandora/data/*.gdml
-          key: ${{ steps.url-key.outputs.hash }}
+          path: /pandora/data/input_data.hdf5
+          key: ${{ steps.url-key.outputs.data }}
+
+      - name: Cache Geometry File
+        id: cache-geometry
+        uses: actions/cache/restore@v6
+        with:
+          path: /pandora/data/geometry.gdml
+          key: ${{ steps.url-key.outputs.geometry }}
 
       # No cache? Download them.
-      - name: Download Data Files
+      - name: Download Data File
         id: download-data
         if: steps.cache-data.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          echo "Downloading data files..."
+          echo "Downloading data file..."
           cd /pandora/data/
           sleep $((RANDOM % 120))
           wget --show-progress --progress=bar:force:noscroll \
             --tries=5 --timeout=60 --waitretry=10 \
             "${{ matrix.data_url }}" -O input_data.hdf5
+
+      - name: Download Geometry File
+        id: download-geometry
+        if: steps.cache-geometry.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          echo "Downloading geometry file..."
+          cd /pandora/data/
           wget --show-progress --progress=bar:force:noscroll \
             --tries=5 --timeout=60 --waitretry=10 \
             "${{ matrix.geometry_url }}" -O geometry.gdml
@@ -328,12 +344,17 @@ jobs:
           references: ${{ steps.references.outputs.list }}
           baseline-label: ${{ inputs.ref }}
 
-      # Next, if we did download the data, cache it for the next run.
+      # Next, cache whatever we did download for the next run.
       - name: Save Data Cache
         uses: actions/cache/save@v6
         if: always() && steps.download-data.outcome == 'success'
         with:
-          path: |
-            /pandora/data/*.hdf5
-            /pandora/data/*.gdml
-          key: ${{ steps.url-key.outputs.hash }}
+          path: /pandora/data/input_data.hdf5
+          key: ${{ steps.url-key.outputs.data }}
+
+      - name: Save Geometry Cache
+        uses: actions/cache/save@v6
+        if: always() && steps.download-geometry.outcome == 'success'
+        with:
+          path: /pandora/data/geometry.gdml
+          key: ${{ steps.url-key.outputs.geometry }}
