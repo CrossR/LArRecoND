@@ -503,7 +503,7 @@ void ProcessSPEvents(const Parameters &parameters, const Pandora *const pPrimary
                         *pPrimaryPandora, (void *)((intptr_t)hitCounter), (void *)((intptr_t)trackID), energyFrac);
 
                 // V view
-                lar_content::LArCaloHitParameters caloHitPars_VView(caloHitParameters);
+                lar_content::LArHitParameters caloHitPars_VView(caloHitParameters);
                 caloHitPars_VView.m_hitType = pandora::TPC_VIEW_V;
                 caloHitPars_VView.m_pParentAddress = (void *)(intptr_t(hitCounter));
                 const float vpos_cm(pPrimaryPandora->GetPlugins()->GetLArTransformationPlugin()->YZtoV(y0_cm, z0_cm));
